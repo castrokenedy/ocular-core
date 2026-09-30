@@ -2,8 +2,9 @@
 
 The domain never imports boto3 nor the Supabase SDK. Providers:
   * LocalFilesystemStorageProvider — development/tests ONLY (this package)
-  * S3StorageProvider — planned: presigned PUT/GET, SSE-KMS, `If-None-Match: *`
-    for write-once originals, `x-amz-checksum-sha256`, optional Object Lock.
+  * S3StorageProvider — AWS S3 / MinIO: `If-None-Match: *` for write-once
+    originals, `x-amz-checksum-sha256` verified by the server, optional SSE,
+    presigned PUT/GET (app/storage/s3.py).
 
 Keys are internal and technical: built only from UUIDs (tenant, session,
 object) and a fixed suffix. Patient names, CPF, file names or any human text
@@ -29,11 +30,19 @@ class InvalidObjectKey(ValueError):
     pass
 
 
-class ObjectAlreadyExists(Exception):
+class StorageError(Exception):
+    """Base class of storage failures. Messages never contain object content."""
+
+
+class StorageUnavailable(StorageError):
+    """Transient failure (endpoint unreachable, timeout, 5xx). Safe to retry."""
+
+
+class ObjectAlreadyExists(StorageError):
     """Write-once violation: the key exists with different content."""
 
 
-class ChecksumMismatch(Exception):
+class ChecksumMismatch(StorageError):
     """The bytes written do not match the declared SHA-256."""
 
 
@@ -57,6 +66,14 @@ class ObjectMetadata:
 
 
 class ObjectStorageProvider(Protocol):
+    @property
+    def name(self) -> str:
+        """Short provider id persisted with each object (e.g. "s3", "local")."""
+        ...
+
+    @property
+    def bucket(self) -> str | None: ...
+
     async def put_object(
         self, key: str, source: Path, *, content_type: str, sha256: str
     ) -> ObjectMetadata: ...
@@ -72,6 +89,11 @@ class ObjectStorageProvider(Protocol):
     async def exists(self, key: str) -> bool: ...
 
     async def head(self, key: str) -> ObjectMetadata | None: ...
+
+    async def read_sha256(self, key: str) -> str | None:
+        """Streams the stored object back and hashes it (strong integrity check).
+        None when the object does not exist."""
+        ...
 
     async def delete(self, key: str) -> None: ...
 
@@ -92,4 +114,27 @@ def original_object_key(
             raise InvalidObjectKey("Object key components must be UUIDs.")
     return validate_object_key(
         f"organizations/{organization_id}/ingestion/{session_id}/originals/{object_id}.dcm"
+    )
+
+
+def imaging_original_key(
+    organization_id: uuid.UUID,
+    study_id: uuid.UUID,
+    series_id: uuid.UUID,
+    instance_id: uuid.UUID,
+) -> str:
+    """Key of the immutable ORIGINAL of an imaging instance.
+
+    Only internal UUIDs (never UIDs from the file, names, CPF or dates). The
+    organization prefix keeps tenants physically separated in the bucket, which
+    allows per-tenant IAM prefixes, lifecycle rules and data export/erasure; it
+    reveals nothing beyond an opaque UUID. Derivatives will live next to it
+    (e.g. `.../instances/{id}/derivatives/...`), never replacing `original.dcm`.
+    """
+    for value in (organization_id, study_id, series_id, instance_id):
+        if not isinstance(value, uuid.UUID):
+            raise InvalidObjectKey("Object key components must be UUIDs.")
+    return validate_object_key(
+        f"organizations/{organization_id}/studies/{study_id}/series/{series_id}"
+        f"/instances/{instance_id}/original.dcm"
     )

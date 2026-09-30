@@ -1,8 +1,11 @@
 # OCULAR — Pipeline DICOM
 
-Estado: **fundação** (Sprint 04B). O parsing, o checksum, a validação, a extração de metadata,
-o mapeamento para Study/Series/Instance, a entrada de matching e o storage write-once existem e
-estão testados. Não há ainda recepção de rede (C-STORE), persistência no Imaging Core nem worker.
+Estado: **pipeline persistente** (Sprint 04C) sobre a fundação da Sprint 04B. Um arquivo DICOM
+local é validado, tem o SHA-256 calculado, o original é gravado imutável no object storage
+(MinIO/S3) e Study/Series/Instance são persistidos no PostgreSQL (`DicomIngestionService`,
+`app/services/dicom_ingestion.py`). Não há ainda recepção de rede (C-STORE), upload HTTP do
+connector nem worker. Consistência DB ↔ storage: [STORAGE_CONSISTENCY.md](STORAGE_CONSISTENCY.md).
+Ambiente: [LOCAL_LAB.md](LOCAL_LAB.md).
 
 ## 1. Fluxo alvo
 
@@ -14,10 +17,8 @@ estão testados. Não há ainda recepção de rede (C-STORE), persistência no I
       │  HTTPS · Bearer oc_live_… · scopes · Idempotency-Key
       ▼
  Gateway ── POST /ingestion/sessions ─────────────────── [PRONTO]
-      │     upload do original (URL pré-assinada)        [FUTURO: endpoint de upload + S3]
-      ▼
- Original IMUTÁVEL ─ chave: organizations/{org}/ingestion/{session}/originals/{uuid}.dcm
-      │                write-once · SHA-256 verificado   [PRONTO: interface + provider local]
+      │     upload do original (URL pré-assinada)        [FUTURO: endpoint de upload; S3 pronto]
+      │     arquivo local → CLI ingest-dicom             [PRONTO: DicomIngestionService]
       ▼
  SHA-256 do arquivo original                              [PRONTO: app/dicom/checksum.py]
       ▼
@@ -27,13 +28,21 @@ estão testados. Não há ainda recepção de rede (C-STORE), persistência no I
       ▼
  Study / Series / Instance (DTO de domínio)               [PRONTO: app/domain/imaging/records.py]
       ▼
- Matching de paciente → MATCHED / UNMATCHED / CONFLICT    [PRONTO: regras + entrada; sem associação automática]
+ Matching de paciente → MATCHED / UNMATCHED / CONFLICT    [PRONTO: sem candidatos → UNMATCHED; nunca cria paciente]
+      ▼
+ TX A: Study/Series (ON CONFLICT) + intenção da Instance (storage_status=pending)   [PRONTO]
+      ▼
+ Original IMUTÁVEL no object storage (MinIO/S3)            [PRONTO: S3StorageProvider]
+   chave: organizations/{org}/studies/{study}/series/{series}/instances/{instance}/original.dcm
+   If-None-Match: * (write-once) · x-amz-checksum-sha256 verificado pelo servidor
+      ▼
+ TX B: pending → stored · instance_count · eventos · job dicom_validation · auditoria  [PRONTO]
       ▼
  POST /ingestion/sessions/{id}/complete → processing_job  [PRONTO: idempotente]
       ▼
  Worker dicom_validation (inspect_file + mapping)         [FUTURO]
       ▼
- Imaging Core: imaging_studies / imaging_series / imaging_instances   [FUTURO: mapeamento pronto, persistência não]
+ Imaging Core: imaging_studies / imaging_series / imaging_instances   [PRONTO: migration 0005, banco local]
 ```
 
 ## 2. Garantias
@@ -94,7 +103,14 @@ Proteções:
 python -m app.cli inspect-dicom exame.dcm            # texto, sem PHI
 python -m app.cli inspect-dicom exame.dcm --json     # JSON, sem PHI
 python -m app.cli inspect-dicom exame.dcm --show-phi # DEV: imprime PHI com aviso; recusado em staging/produção
-python -m scripts.synthetic_dicom sample.dcm --frames 3   # gera um DICOM sintético (sem dados reais)
+python -m scripts.synthetic_dicom sample.dcm --frames 3   # fixture de UIDs fixos (testes 04B)
+
+# Sprint 04C (Local Lab)
+python -m app.cli generate-test-dicom sample.dcm [--frames N]            # UIDs novos, identidade fictícia
+python -m app.cli generate-test-dicom t.dcm --uids-from sample.dcm --pixel-seed 7   # mesmo SOP, outro conteúdo
+python -m app.cli ingest-dicom sample.dcm [--org-id UUID]   # 0 stored/duplicate · 2 inválido · 4 conflito · 5 storage
+python -m app.cli show-study <study_id> [--org-id UUID] [--verify-storage]
+python -m app.cli reconcile-imaging [--org-id UUID] [--older-than-minutes 15]
 ```
 
 Código de saída: `0` válido (com ou sem avisos), `2` inválido, `3` `--show-phi` recusado.
@@ -126,9 +142,27 @@ recusa arquivos `INVALID` (`NotIngestable`) e devolve `StudyRecord`, `SeriesReco
 `imaging_instances` (tipos de `src/types/imaging.ts`), com `study_id`/`series_id` preenchidos na
 persistência.
 
-**Nada é gravado no Imaging Core ainda.** Antes, é preciso validar contra o schema real:
-unicidade (`imaging_studies_uid_uniq`, `imaging_instances_sop_uniq`), tipos de `study_date`/`study_time`,
-onde guardar `sha256`/`size_bytes` (hoje em `metadata`) e a política de `status` inicial.
+**Persistência (Sprint 04C).** `DicomIngestionService` grava essas linhas (migration
+`0005_imaging_core`): `sha256`, `size_bytes`, `storage_provider`, `storage_bucket`,
+`storage_status` (`pending`/`stored`) e `stored_at` são colunas próprias do Gateway (aditivas,
+nulas para linhas do frontend); `storage_path` guarda a chave do objeto. Status inicial do estudo:
+`unmatched` (`match_result = UNMATCHED`, `patient_id` nulo) — ou `matched` só com candidato único
+por identificador confiável (§7). Série guarda `manufacturer`/`manufacturer_model_name` em
+`metadata`. Unicidade por organização no banco: `imaging_studies_uid_uniq`,
+`imaging_series_uid_uniq` (nova), `imaging_instances_sop_uniq`.
+
+| Situação (mesmo `SOPInstanceUID`, mesma organização) | Resultado |
+| --- | --- |
+| mesmo SHA-256 | replay idempotente (`duplicated: true`), sem linhas/eventos/jobs novos |
+| SHA-256 diferente ou linha legada sem checksum | `DICOM_INSTANCE_CONFLICT` (409), original intocado |
+| `SeriesInstanceUID` de outro estudo | `DICOM_SERIES_CONFLICT` (409) |
+
+Eventos (sem PHI, nunca duplicados em replay): `imaging.study.created`,
+`imaging.series.created`, `imaging.instance.stored`, `processing.job.created`,
+`imaging.instance.conflict`. `imaging.study.ready` **não** é emitido: sem sessão/contagem
+esperada não há critério de "estudo completo" (fica para o fluxo connector + `complete`).
+Job criado: `dicom_validation` com `entity_type = imaging_instance` (validação profunda pelo
+worker futuro; o Gateway valida só o cabeçalho). Nenhum worker, IA, RetiSync ou preview roda.
 
 ## 7. Matching de paciente
 
@@ -150,4 +184,5 @@ humana (fila `unmatched` do produto).
 ## 8. Fora do escopo desta sprint
 
 pynetdicom (C-STORE SCP), Modality Worklist, DICOMweb, thumbnails/preview, OpenCV, RetiSync, IA,
-GPU, SQS/EventBridge, endpoint de upload, `S3StorageProvider`, worker, persistência no Imaging Core.
+GPU, SQS/EventBridge, endpoint de upload do connector, worker. (`S3StorageProvider` e a
+persistência no Imaging Core foram entregues na Sprint 04C.)

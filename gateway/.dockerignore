@@ -13,3 +13,6 @@ docs
 !README.md
 docker-compose*.yml
 .git
+.ocular-storage
+local-lab
+*.dcm

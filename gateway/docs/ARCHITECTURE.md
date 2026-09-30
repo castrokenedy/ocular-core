@@ -115,8 +115,15 @@ futuro deve registrar `ingestion.session.failed` como evento **e** auditoria ao 
 
 ## 8. Storage
 
+> Sprint 04C: `S3StorageProvider` (MinIO/AWS S3) e a persistência do Imaging Core foram
+> implementados — `app/storage/s3.py`, `app/services/dicom_ingestion.py`. Chave dos originais de
+> imagem: `imaging_original_key()` →
+> `organizations/{org}/studies/{study}/series/{series}/instances/{instance}/original.dcm`.
+> Consistência DB ↔ storage (`pending → stored`): [STORAGE_CONSISTENCY.md](STORAGE_CONSISTENCY.md).
+> A chave por sessão abaixo continua reservada ao futuro upload do connector.
+
 `ObjectStorageProvider`: `put_object` (write-once, SHA-256 verificado), `create_upload_target`,
-`create_download_target`, `exists`, `head`, `delete`. Originais DICOM:
+`create_download_target`, `exists`, `head`, `read_sha256`, `delete`. Originais DICOM:
 `original_object_key(org, session, object)` →
 `organizations/{org}/ingestion/{session}/originals/{uuid}.dcm` — só UUIDs tipados; sem nome de
 paciente, CPF ou nome de arquivo. `LocalFilesystemStorageProvider` é só para dev/testes (recusa
@@ -131,6 +138,7 @@ pré-assinada, `If-None-Match: *`, `x-amz-checksum-sha256`, SSE-KMS, Object Lock
 | `0002_gateway_columns` | `request_fingerprint`, `processing_jobs.correlation_id` | `upgrade` | idem |
 | `0003_credential_expiry_and_admin` | `expires_at`, `org_members` (`IF NOT EXISTS`), índice CONCURRENTLY | `upgrade` | idem |
 | `0004_gateway_role_and_rls` | role `ocular_gateway`, grants mínimos, policies RLS | `upgrade` após revisar policies existentes | idem |
+| `0005_imaging_core` | `imaging_studies/series/instances` (`IF NOT EXISTS`), colunas `sha256`/`storage_*`, unicidade por UID e organização, grants (sem DELETE) + RLS | `upgrade` após auditar duplicatas de `SeriesInstanceUID` | idem |
 
 Banco existente: audit → reconcile (migrations novas) → `stamp 0001_baseline` → `upgrade head` →
 audit. Estado da auditoria do Supabase: [DATABASE_SCHEMA_AUDIT.md](DATABASE_SCHEMA_AUDIT.md).

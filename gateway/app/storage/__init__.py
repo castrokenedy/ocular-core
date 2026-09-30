@@ -4,7 +4,10 @@ from app.storage.base import (
     ObjectAlreadyExists,
     ObjectMetadata,
     ObjectStorageProvider,
+    StorageError,
+    StorageUnavailable,
     TransferTarget,
+    imaging_original_key,
     original_object_key,
     validate_object_key,
 )
@@ -17,7 +20,10 @@ __all__ = [
     "ObjectAlreadyExists",
     "ObjectMetadata",
     "ObjectStorageProvider",
+    "StorageError",
+    "StorageUnavailable",
     "TransferTarget",
+    "imaging_original_key",
     "original_object_key",
     "validate_object_key",
 ]

@@ -94,6 +94,20 @@ recusado em staging/produção (`test_cli_show_phi_is_explicit_and_blocked_in_pr
 **Heartbeat**: métricas vão para o snapshot do connector e para o log, não para `event_log`
 (sem crescimento ilimitado); só mudanças relevantes viram evento de domínio.
 
+## 5b. Originais DICOM e object storage (Sprint 04C)
+
+| Controle | Código | Teste |
+| --- | --- | --- |
+| Original imutável: `If-None-Match: *`; conteúdo diferente na mesma chave → recusado | `app/storage/s3.py` | `test_write_once_never_overwrites`, `test_concurrent_writers_of_one_key_keep_the_first_object`, `test_presigned_targets` (412) |
+| Integridade: SHA-256 enviado como `x-amz-checksum-sha256` e verificado pelo servidor; HEAD confere; ETag nunca usado como checksum | idem | `test_wrong_checksum_is_rejected_by_the_server`, `test_checksum_is_not_the_etag` |
+| Mesmo SOP com outro conteúdo → `DICOM_INSTANCE_CONFLICT`, nada sobrescrito | `services/dicom_ingestion.py` | `test_same_sop_different_checksum_is_an_explicit_conflict` |
+| Chave do objeto só com UUIDs internos (sem nome, CPF, nascimento, UIDs do arquivo) | `imaging_original_key` | `test_imaging_key_contains_only_internal_uuids` |
+| Logs, eventos, jobs, auditoria e saída da CLI sem PHI | idem, `app/cli.py` | `test_logs_events_jobs_and_audit_are_phi_free`, `test_cli_ingest_stored_replay_conflict_invalid` |
+| Tabelas de imagem: role `ocular_gateway` sem DELETE/TRUNCATE; RLS por organização | migration `0005` | `test_ingestion_runs_as_the_least_privilege_role`, `test_gateway_role_cannot_delete_imaging_rows` |
+| Local Lab: MinIO só em `127.0.0.1`, bucket privado e versionado; usuário do Gateway só Get/Put/List (sem delete) | `docker-compose.yml`, `local-lab/minio-init.sh` | verificado no lab (docs/LOCAL_LAB.md) |
+| `S3_SECRET_ACCESS_KEY` é `SecretStr`; nunca logado | `core/config.py` | `test_secret_key_never_appears_in_settings_repr` |
+| `STORAGE_PROVIDER=local` recusado em staging/produção; CLI de imagem recusada em produção | `storage/local.py`, `app/cli.py` | `test_local_storage_refuses_production`, `test_imaging_cli_refuses_production` |
+
 ## 6. Segredos e configuração
 
 - Só variáveis de ambiente; `DATABASE_URL` é `SecretStr` (não aparece em `repr`/logs).

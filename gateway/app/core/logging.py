@@ -13,7 +13,7 @@ import json
 import logging
 import sys
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, TextIO
 
 from app.core.context import (
     connector_id_var,
@@ -113,11 +113,14 @@ class ConsoleFormatter(logging.Formatter):
         return text
 
 
-def configure_logging(*, service: str, environment: str, level: str, fmt: str) -> None:
+def configure_logging(
+    *, service: str, environment: str, level: str, fmt: str, stream: TextIO | None = None
+) -> None:
+    """`stream` defaults to stdout (containers); CLIs pass stderr to keep stdout for results."""
     global _service, _environment
     _service, _environment = service, environment
 
-    handler = logging.StreamHandler(sys.stdout)
+    handler = logging.StreamHandler(stream or sys.stdout)
     handler.setFormatter(JsonFormatter() if fmt == "json" else ConsoleFormatter())
 
     root = logging.getLogger()

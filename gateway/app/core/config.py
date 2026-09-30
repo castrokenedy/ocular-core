@@ -14,6 +14,11 @@ from pydantic import Field, SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, NoDecode, SettingsConfigDict
 
 
+class StorageProviderName(StrEnum):
+    LOCAL = "local"  # development/tests only (refused in staging/production)
+    S3 = "s3"  # AWS S3 or any S3-compatible service (MinIO in the Local Lab)
+
+
 class Environment(StrEnum):
     DEVELOPMENT = "development"
     TEST = "test"
@@ -88,6 +93,24 @@ class Settings(BaseSettings):
     # --- processing ------------------------------------------------------
     processing_job_max_attempts: int = 5
 
+    # --- object storage (DICOM originals) --------------------------------
+    storage_provider: StorageProviderName = StorageProviderName.LOCAL
+    storage_local_root: str = ".ocular-storage"
+    # After the upload, stream the object back and re-hash it (strongest check;
+    # doubles the transfer). The server-side x-amz-checksum-sha256 check always runs.
+    storage_verify_readback: bool = False
+    s3_endpoint_url: str | None = None  # None = AWS; MinIO: http://minio:9000
+    s3_region: str = "us-east-1"
+    s3_bucket: str | None = None
+    # Unset = default AWS credential chain (IAM task role). Local Lab only sets them.
+    s3_access_key_id: SecretStr | None = None
+    s3_secret_access_key: SecretStr | None = None
+    s3_force_path_style: bool = False  # MinIO requires path-style addressing
+    s3_server_side_encryption: str | None = None  # AES256 | aws:kms
+    s3_sse_kms_key_id: str | None = None
+    s3_connect_timeout_seconds: float = 5.0
+    s3_read_timeout_seconds: float = 60.0
+
     # --- observability ---------------------------------------------------
     otel_enabled: bool = False
 
@@ -105,7 +128,16 @@ class Settings(BaseSettings):
         return value
 
     @field_validator(
-        "admin_jwt_jwks_url", "admin_jwt_issuer", "admin_jwt_hs256_secret", mode="before"
+        "admin_jwt_jwks_url",
+        "admin_jwt_issuer",
+        "admin_jwt_hs256_secret",
+        "s3_endpoint_url",
+        "s3_bucket",
+        "s3_access_key_id",
+        "s3_secret_access_key",
+        "s3_server_side_encryption",
+        "s3_sse_kms_key_id",
+        mode="before",
     )
     @classmethod
     def _blank_is_unset(cls, value: object) -> object:
@@ -127,6 +159,12 @@ class Settings(BaseSettings):
                 raise ValueError("CORS wildcard '*' is not allowed outside development.")
             if self.log_format != "json":
                 raise ValueError("LOG_FORMAT must be 'json' in staging/production.")
+        # STORAGE_PROVIDER=local in staging/production is refused when the provider is
+        # built (LocalFilesystemStorageProvider), not here: the HTTP API does not use storage.
+        if self.storage_provider is StorageProviderName.S3 and not self.s3_bucket:
+            raise ValueError("S3_BUCKET is required when STORAGE_PROVIDER=s3.")
+        if (self.s3_access_key_id is None) != (self.s3_secret_access_key is None):
+            raise ValueError("S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY must be set together.")
         if not self.connector_token_prefixes:
             raise ValueError("CONNECTOR_TOKEN_PREFIXES must not be empty.")
         secret = self.admin_jwt_hs256_secret

@@ -9,7 +9,13 @@ Implementação de referência (Python/FastAPI) do contrato
 - **Admin API** (JWT do provedor de identidade existente): connectors e credenciais;
 - defesa em profundidade no banco: role `ocular_gateway` (least privilege) + RLS por transação;
 - **fundação DICOM**: leitura read-only, SHA-256, validação, metadata com PHI isolada,
-  Study/Series/Instance, entrada de matching de paciente; CLI `inspect-dicom`.
+  Study/Series/Instance, entrada de matching de paciente; CLI `inspect-dicom`;
+- **pipeline DICOM persistente** (Sprint 04C): `DicomIngestionService` → original imutável no
+  object storage (`S3StorageProvider`: MinIO/AWS S3, write-once, SHA-256 verificado pelo
+  servidor) → `imaging_studies`/`imaging_series`/`imaging_instances` (migration 0005),
+  idempotência por UID no banco, conflito explícito, consistência DB/storage `pending → stored`;
+  CLI `generate-test-dicom`, `ingest-dicom`, `show-study`, `reconcile-imaging`;
+- **Local Lab**: `docker compose up -d --build` → PostgreSQL + MinIO + Gateway.
 
 **Fora do escopo:** C-STORE/pynetdicom, Worklist, DICOMweb, thumbnails, OpenCV, RetiSync, IA,
 GPU, SQS/EventBridge, deploy AWS.
@@ -22,12 +28,27 @@ GPU, SQS/EventBridge, deploy AWS.
 | [docs/DATABASE_SECURITY.md](docs/DATABASE_SECURITY.md) | role, grants, RLS, contexto `SET LOCAL` |
 | [docs/DATABASE_SCHEMA_AUDIT.md](docs/DATABASE_SCHEMA_AUDIT.md) | auditoria de schema (Supabase: **pendente**) e estratégia de migração |
 | [docs/DICOM_PIPELINE.md](docs/DICOM_PIPELINE.md) | pipeline DICOM, validação, PHI, CLI |
+| [docs/LOCAL_LAB.md](docs/LOCAL_LAB.md) | Local Lab: criar/resetar, gerar/ingerir/consultar DICOM, verificar objeto no MinIO |
+| [docs/STORAGE_CONSISTENCY.md](docs/STORAGE_CONSISTENCY.md) | consistência PostgreSQL ↔ object storage, idempotência, reconciliação |
+
+## Local Lab (DICOM ponta a ponta)
+
+```bash
+cd gateway
+docker compose up -d --build        # postgres + minio → migrate + minio-init → gateway :8000
+docker compose exec gateway python -m app.cli generate-test-dicom /tmp/sample.dcm
+docker compose exec gateway python -m app.cli ingest-dicom /tmp/sample.dcm      # stored
+docker compose exec gateway python -m app.cli ingest-dicom /tmp/sample.dcm      # duplicate
+docker compose exec gateway python -m app.cli show-study <study_id> --verify-storage
+```
+
+Detalhes (reset, MinIO, conflito proposital, execução pelo host): [docs/LOCAL_LAB.md](docs/LOCAL_LAB.md).
 
 ## Rodar com Docker
 
 ```bash
 cd gateway
-docker compose up -d --build        # postgres → migrate (alembic upgrade head) → gateway :8000
+docker compose up -d --build        # postgres + minio → migrate + minio-init → gateway :8000
 
 curl http://localhost:8000/health/live
 curl http://localhost:8000/health/ready
@@ -55,11 +76,11 @@ docker compose exec gateway sh -c \
 cd gateway
 python3.12 -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -e ".[dev]"
-docker compose up -d postgres                               # PostgreSQL em 127.0.0.1:55432
+docker compose up -d postgres minio minio-init            # PostgreSQL :55432 · MinIO :59000
 
 ruff check . && ruff format --check .
 mypy                                                        # strict
-pytest                                                      # PostgreSQL real
+pytest                                                      # PostgreSQL + MinIO reais
 
 python -m scripts.synthetic_dicom sample.dcm --frames 3
 python -m app.cli inspect-dicom sample.dcm                  # sem PHI
@@ -88,6 +109,8 @@ Ver [docs/DATABASE_SCHEMA_AUDIT.md](docs/DATABASE_SCHEMA_AUDIT.md) e
 ## Configuração
 
 Todas as variáveis estão em [`.env.example`](.env.example). Obrigatória: `DATABASE_URL`.
+Storage: `STORAGE_PROVIDER=s3` + `S3_BUCKET` (+ `S3_ENDPOINT_URL`/chaves só no Local Lab;
+na AWS vale a IAM role). `STORAGE_PROVIDER=local` é recusado em staging/produção.
 Admin API: `ADMIN_JWT_ISSUER` + `ADMIN_JWT_JWKS_URL` (sem elas, falha fechada com 401).
 Staging/produção: `LOG_FORMAT=json`, sem `*` em `CORS_ALLOW_ORIGINS`, `DATABASE_URL` com uma role
 membro de `ocular_gateway` (nunca `postgres`/service role).

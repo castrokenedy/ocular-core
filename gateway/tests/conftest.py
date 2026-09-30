@@ -228,3 +228,66 @@ SESSION_BODY = {
     "source": "dicom",
     "metadata": {"modality": "OCT"},
 }
+
+
+# --------------------------------------------------------------------------- S3 (MinIO)
+# S3 tests run against the Local Lab MinIO (`docker compose up -d minio`), in a
+# throw-away bucket created with the MinIO root user. Unreachable MinIO → skipped,
+# unless REQUIRE_S3_TESTS=1 (CI), which turns the skip into a failure.
+
+TEST_S3_ENDPOINT_URL = os.environ.get("TEST_S3_ENDPOINT_URL", "http://127.0.0.1:59000")
+TEST_S3_ACCESS_KEY_ID = os.environ.get("TEST_S3_ACCESS_KEY_ID", "ocular-minio-admin")
+TEST_S3_SECRET_ACCESS_KEY = os.environ.get("TEST_S3_SECRET_ACCESS_KEY", "ocular_minio_local_only")
+
+
+def _s3_client() -> Any:
+    import boto3
+    from botocore.config import Config as BotoConfig
+
+    return boto3.client(
+        "s3",
+        endpoint_url=TEST_S3_ENDPOINT_URL,
+        region_name="us-east-1",
+        aws_access_key_id=TEST_S3_ACCESS_KEY_ID,
+        aws_secret_access_key=TEST_S3_SECRET_ACCESS_KEY,
+        config=BotoConfig(
+            s3={"addressing_style": "path"},
+            connect_timeout=2,
+            read_timeout=10,
+            retries={"max_attempts": 1},
+        ),
+    )
+
+
+@pytest.fixture(scope="session")
+def s3_bucket() -> Iterator[str]:
+    from botocore.exceptions import BotoCoreError, ClientError
+
+    client = _s3_client()
+    bucket = f"ocular-test-{uuid.uuid4().hex[:12]}"
+    try:
+        client.create_bucket(Bucket=bucket)
+    except (BotoCoreError, ClientError) as exc:
+        if os.environ.get("REQUIRE_S3_TESTS") == "1":
+            pytest.fail(f"MinIO not reachable at {TEST_S3_ENDPOINT_URL}: {exc}")
+        pytest.skip(f"MinIO not reachable at {TEST_S3_ENDPOINT_URL} (docker compose up -d minio)")
+    yield bucket
+    paginator = client.get_paginator("list_objects_v2")
+    for page in paginator.paginate(Bucket=bucket):
+        for item in page.get("Contents", []):
+            client.delete_object(Bucket=bucket, Key=item["Key"])
+    client.delete_bucket(Bucket=bucket)
+
+
+@pytest.fixture
+def s3_storage(s3_bucket: str) -> Any:
+    from app.storage.s3 import S3StorageProvider
+
+    return S3StorageProvider(
+        bucket=s3_bucket,
+        region="us-east-1",
+        endpoint_url=TEST_S3_ENDPOINT_URL,
+        access_key_id=TEST_S3_ACCESS_KEY_ID,
+        secret_access_key=TEST_S3_SECRET_ACCESS_KEY,
+        force_path_style=True,
+    )

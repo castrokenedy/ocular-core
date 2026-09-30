@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__
 from app.api.errors import register_exception_handlers
 from app.api.middleware import RequestContextMiddleware
-from app.api.routes import admin, connectors, health, ingestion
+from app.api.routes import admin, connectors, health, imaging, ingestion
 from app.core.admin_auth import build_admin_verifier
 from app.core.config import Settings, get_settings
 from app.core.database import create_engine, create_sessionmaker
@@ -73,6 +73,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(connectors.router)
     app.include_router(ingestion.router)
     app.include_router(admin.router)
+    app.include_router(imaging.router)
 
     # Middleware order: the last added is the outermost.
     if settings.cors_allow_origins:

@@ -39,6 +39,14 @@ class LocalFilesystemStorageProvider:
             raise RuntimeError("LocalFilesystemStorageProvider is for development/tests only.")
         self._root = root.resolve()
 
+    @property
+    def name(self) -> str:
+        return "local"
+
+    @property
+    def bucket(self) -> str | None:
+        return None
+
     def _path(self, key: str) -> Path:
         validate_object_key(key)
         path = (self._root / key).resolve()
@@ -113,6 +121,12 @@ class LocalFilesystemStorageProvider:
         if not await asyncio.to_thread(path.is_file):
             return None
         return await asyncio.to_thread(self._head_sync, key, path)
+
+    async def read_sha256(self, key: str) -> str | None:
+        path = self._path(key)
+        if not await asyncio.to_thread(path.is_file):
+            return None
+        return await asyncio.to_thread(_sha256, path)
 
     async def delete(self, key: str) -> None:
         path = self._path(key)

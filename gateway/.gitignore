@@ -29,3 +29,6 @@ build/
 dist/
 *.log
 *.tmp
+
+# Local filesystem object storage (STORAGE_PROVIDER=local, dev/tests)
+.ocular-storage/

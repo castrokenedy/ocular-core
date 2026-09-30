@@ -19,6 +19,8 @@ dependencies = [
     "httpx>=0.27,<1.0",
     "pyjwt[crypto]>=2.9,<3.0",
     "pydicom>=3.0,<4.0",
+    # S3StorageProvider (AWS S3 / MinIO). >=1.35.36: If-None-Match on PutObject.
+    "boto3>=1.35.36,<2.0",
 ]
 
 [project.optional-dependencies]
@@ -27,6 +29,7 @@ dev = [
     "pytest-asyncio>=0.24",
     "ruff>=0.6",
     "mypy>=1.11",
+    "boto3-stubs[s3]>=1.35",
 ]
 # Imaging stack for later phases (pydicom itself is already a core dependency).
 imaging = [

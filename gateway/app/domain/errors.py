@@ -25,6 +25,11 @@ class ErrorCode(StrEnum):
     SESSION_NOT_FOUND = "SESSION_NOT_FOUND"
     DATABASE_UNAVAILABLE = "DATABASE_UNAVAILABLE"
     INTERNAL_ERROR = "INTERNAL_ERROR"
+    DICOM_INVALID = "DICOM_INVALID"
+    DICOM_INSTANCE_CONFLICT = "DICOM_INSTANCE_CONFLICT"
+    DICOM_SERIES_CONFLICT = "DICOM_SERIES_CONFLICT"
+    STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE"
+    STORAGE_INTEGRITY_ERROR = "STORAGE_INTEGRITY_ERROR"
 
 
 class GatewayError(Exception):
@@ -140,3 +145,58 @@ class NotFound(GatewayError):
     code = ErrorCode.NOT_FOUND
     http_status = 404
     default_message = "Resource not found."
+
+
+# --- DICOM ingestion (app/services/dicom_ingestion.py) ---------------------------
+
+
+class DicomInvalid(GatewayError):
+    """The file is not an ingestible DICOM instance. `issue_codes` never carry values."""
+
+    code = ErrorCode.DICOM_INVALID
+    http_status = 422
+    default_message = "The DICOM file is invalid and was not ingested."
+
+    def __init__(self, issue_codes: list[str]) -> None:
+        super().__init__()
+        self.issue_codes = issue_codes
+
+
+class DicomInstanceConflict(GatewayError):
+    """Same SOPInstanceUID already stored with different content (never overwritten)."""
+
+    code = ErrorCode.DICOM_INSTANCE_CONFLICT
+    http_status = 409
+    default_message = (
+        "SOPInstanceUID already exists in this organization with different content; "
+        "the stored original was not modified."
+    )
+
+    def __init__(self, *, instance_id: str, reason: str) -> None:
+        super().__init__()
+        self.instance_id = instance_id
+        self.reason = reason
+
+
+class DicomSeriesConflict(GatewayError):
+    """SeriesInstanceUID already belongs to another study of this organization."""
+
+    code = ErrorCode.DICOM_SERIES_CONFLICT
+    http_status = 409
+    default_message = "SeriesInstanceUID already belongs to a different study."
+
+
+class StorageUnavailableError(GatewayError):
+    """Object storage failed. The ingestion left a `pending` intent; retrying is safe."""
+
+    code = ErrorCode.STORAGE_UNAVAILABLE
+    http_status = 503
+    default_message = "Object storage is temporarily unavailable; retry the ingestion."
+
+
+class StorageIntegrityError(GatewayError):
+    """Stored bytes do not match the SHA-256 computed at ingestion."""
+
+    code = ErrorCode.STORAGE_INTEGRITY_ERROR
+    http_status = 500
+    default_message = "Stored object failed the integrity check."
