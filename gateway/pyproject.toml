@@ -1,0 +1,77 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ocular-gateway"
+version = "0.2.0"
+description = "OCULAR Gateway — ingestion boundary between clinic connectors and the Ocular Cloud."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi>=0.115,<1.0",
+    "uvicorn[standard]>=0.30,<1.0",
+    "pydantic>=2.7,<3.0",
+    "pydantic-settings>=2.3,<3.0",
+    "sqlalchemy[asyncio]>=2.0.30,<2.1",
+    "asyncpg>=0.29,<1.0",
+    "alembic>=1.13,<2.0",
+    "httpx>=0.27,<1.0",
+    "pyjwt[crypto]>=2.9,<3.0",
+    "pydicom>=3.0,<4.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2",
+    "pytest-asyncio>=0.24",
+    "ruff>=0.6",
+    "mypy>=1.11",
+]
+# Imaging stack for later phases (pydicom itself is already a core dependency).
+imaging = [
+    "pynetdicom>=2.1",
+    "numpy>=1.26",
+    "opencv-python-headless>=4.10",
+    "scikit-image>=0.24",
+]
+# OpenTelemetry instrumentation — optional, enabled only with OTEL_ENABLED=true.
+otel = [
+    "opentelemetry-sdk>=1.26",
+    "opentelemetry-exporter-otlp>=1.26",
+    "opentelemetry-instrumentation-fastapi>=0.47b0",
+    "opentelemetry-instrumentation-sqlalchemy>=0.47b0",
+]
+
+[tool.setuptools.packages.find]
+include = ["app*"]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+addopts = "-ra"
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+extend-exclude = ["migrations/versions"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "RUF", "SIM", "PTH", "TID"]
+ignore = [
+    "B008",   # FastAPI Depends() in defaults is idiomatic
+]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S311", "S608"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["app", "scripts"]
+
+[[tool.mypy.overrides]]
+module = ["asyncpg.*", "opentelemetry.*"]
+ignore_missing_imports = true

@@ -1,0 +1,153 @@
+# OCULAR — Pipeline DICOM
+
+Estado: **fundação** (Sprint 04B). O parsing, o checksum, a validação, a extração de metadata,
+o mapeamento para Study/Series/Instance, a entrada de matching e o storage write-once existem e
+estão testados. Não há ainda recepção de rede (C-STORE), persistência no Imaging Core nem worker.
+
+## 1. Fluxo alvo
+
+```
+ Equipamento (OCT · retinografia · angiografia)
+      │  DICOM C-STORE / arquivo                        [FUTURO: Connector na clínica]
+      ▼
+ Connector (on-premises)
+      │  HTTPS · Bearer oc_live_… · scopes · Idempotency-Key
+      ▼
+ Gateway ── POST /ingestion/sessions ─────────────────── [PRONTO]
+      │     upload do original (URL pré-assinada)        [FUTURO: endpoint de upload + S3]
+      ▼
+ Original IMUTÁVEL ─ chave: organizations/{org}/ingestion/{session}/originals/{uuid}.dcm
+      │                write-once · SHA-256 verificado   [PRONTO: interface + provider local]
+      ▼
+ SHA-256 do arquivo original                              [PRONTO: app/dicom/checksum.py]
+      ▼
+ Validação  VALID / VALID_WITH_WARNINGS / INVALID         [PRONTO: app/dicom/validator.py]
+      ▼
+ Metadata (UIDs · equipamento · imagem | PHI isolada)     [PRONTO: app/dicom/metadata.py]
+      ▼
+ Study / Series / Instance (DTO de domínio)               [PRONTO: app/domain/imaging/records.py]
+      ▼
+ Matching de paciente → MATCHED / UNMATCHED / CONFLICT    [PRONTO: regras + entrada; sem associação automática]
+      ▼
+ POST /ingestion/sessions/{id}/complete → processing_job  [PRONTO: idempotente]
+      ▼
+ Worker dicom_validation (inspect_file + mapping)         [FUTURO]
+      ▼
+ Imaging Core: imaging_studies / imaging_series / imaging_instances   [FUTURO: mapeamento pronto, persistência não]
+```
+
+## 2. Garantias
+
+| Garantia | Como | Teste |
+| --- | --- | --- |
+| Original nunca é modificado | aberto só com `"rb"`; parse com `stop_before_pixels=True`; nada é escrito | `test_valid_file_is_read_and_checksummed` (bytes e mtime iguais) |
+| Checksum do original | SHA-256 em streaming, sobre os bytes exatos | `test_checksum_is_deterministic` |
+| Nome do arquivo não é identidade | identidade = Study/Series/SOP Instance UID; `original_filename` nunca é derivado | `test_file_name_is_not_identity`, `test_build_imaging_graph` |
+| Identificadores não são "corrigidos" | UIDs guardados exatamente como vieram; datas inválidas ficam `None` + valor bruto | `test_malformed_uid_is_invalid_and_not_corrected`, `test_parse_dicom_date_never_guesses` |
+| Arquivo não-DICOM rejeitado | exige preâmbulo `DICM` (`force=False`) | `test_non_dicom_is_rejected`, `test_file_without_meta_is_rejected` |
+| Storage write-once | reescrever a mesma chave só com bytes idênticos; checksum verificado | `test_put_object_is_write_once`, `test_put_object_verifies_checksum` |
+| Chave de objeto sem PHI | só UUIDs tipados | `test_original_keys_contain_only_technical_uuids` |
+
+## 3. Validação
+
+| Código | Severidade | Quando |
+| --- | --- | --- |
+| `FILE_UNREADABLE` / `FILE_TOO_LARGE` / `NOT_DICOM` | erro | não abre, excede o limite (4 GiB), sem preâmbulo DICOM ou estrutura truncada |
+| `UID_MISSING` | erro (Study/Series/SOP Instance) · aviso (SOP Class) | atributo ausente |
+| `UID_INVALID` | erro | caractere inválido, componente vazio, > 64 chars |
+| `UID_NON_CONFORMANT` | aviso | componente com zero à esquerda (ex.: o exemplo do contrato `…498.0000000001`). Não ambíguo: usado como está |
+| `SOP_INSTANCE_UID_MISMATCH` | erro | `MediaStorageSOPInstanceUID` ≠ `SOPInstanceUID` (indício de arquivo adulterado) |
+| `UID_REUSED` | erro | Study/Series/SOP UIDs repetidos entre si |
+| `FILE_META_MISSING` / `TRANSFER_SYNTAX_MISSING` | aviso | cabeçalho de arquivo incompleto |
+| `MODALITY_MISSING`, `PATIENT_ID_MISSING` | aviso | dado recomendado ausente (o matching vai exigir revisão) |
+| `DATE_MALFORMED` | aviso | `StudyDate`/`PatientBirthDate` fora de `YYYYMMDD` |
+| `IMAGE_DIMENSIONS_INCOMPLETE`, `NUMBER_OF_FRAMES_INVALID` | aviso | metadata de imagem inconsistente |
+
+A mensagem nomeia o atributo e **nunca** o valor.
+
+## 4. Metadata e PHI
+
+| Grupo | Campos | Log | CLI padrão |
+| --- | --- | --- | --- |
+| `identifiers` | Study/Series/SOP Instance UID, SOP Class UID, Transfer Syntax, MediaStorage* | UIDs + SOP Class | ✔ |
+| `series` / `instance` | SeriesNumber, Modality, Laterality, BodyPartExamined, InstanceNumber, ImageLaterality | só Modality | ✔ |
+| `equipment` | Manufacturer, ManufacturerModelName, DeviceSerialNumber, StationName, SoftwareVersions | ✘ | ✔ |
+| `image` | Rows, Columns, NumberOfFrames, PhotometricInterpretation, BitsAllocated, BitsStored | ✘ | ✔ |
+| **`patient` (PHI)** | PatientID, IssuerOfPatientID, PatientName, PatientBirthDate, PatientSex, AccessionNumber | **nunca** | só com `--show-phi` |
+| **`clinical_text`** | StudyDate, StudyTime, StudyDescription, SeriesDescription (texto livre pode ter PHI) | **nunca** | só com `--show-phi` |
+
+Proteções:
+
+- `PatientPhi`, `ClinicalText`, `PatientMatchingInput`, `DicomFile`: `repr()` mascarado.
+- `DicomMetadata.log_fields()` é o único conjunto recomendado para logs: UIDs, modalidade, SHA-256.
+- Filtro de redação nos logs troca por `[REDACTED]` as chaves `patient_*`, `birth_date`,
+  `accession_number`, `*_description`, `dataset` etc.
+- **Achado da sprint:** a validação de valores do próprio pydicom registra warnings e logs **com o
+  valor inválido** (ex.: uma data de nascimento fora do padrão). O Gateway desliga essa validação
+  na leitura (faz a sua sem ecoar valores) e isola o logger `pydicom`.
+  Teste: `test_pydicom_never_leaks_phi_values_on_read`.
+- Atributos ausentes nunca derrubam a leitura: viram `None` (`test_missing_optional_metadata_does_not_fail`).
+
+## 5. CLI
+
+```bash
+python -m app.cli inspect-dicom exame.dcm            # texto, sem PHI
+python -m app.cli inspect-dicom exame.dcm --json     # JSON, sem PHI
+python -m app.cli inspect-dicom exame.dcm --show-phi # DEV: imprime PHI com aviso; recusado em staging/produção
+python -m scripts.synthetic_dicom sample.dcm --frames 3   # gera um DICOM sintético (sem dados reais)
+```
+
+Código de saída: `0` válido (com ou sem avisos), `2` inválido, `3` `--show-phi` recusado.
+`--show-phi` exige `OCULAR_ENV` explícito de desenvolvimento: sem a variável, vale a regra de
+produção.
+
+Exemplo (arquivo sintético):
+
+```
+validation          VALID
+StudyInstanceUID    1.2.826.0.1.3680043.8.498.77.1
+SeriesInstanceUID   1.2.826.0.1.3680043.8.498.77.1.2
+SOPInstanceUID      1.2.826.0.1.3680043.8.498.77.1.2.3
+SOPClassUID         1.2.840.10008.5.1.4.1.1.77.1.5.4
+Modality            OPT
+Manufacturer        SYNTHETIC-MANUFACTURER
+Model               SYNTH-OCT-1
+Dimensions (WxH)    4x4
+Frames              3
+SHA256              c0e18f0e48c9deed120adc973d28a293a73f93aa0ed8ef53e8ba4b0b5de99bb4
+```
+
+## 6. Study / Series / Instance
+
+`build_imaging_graph(metadata, validation, organization_id, storage_key, sha256, size_bytes)`
+recusa arquivos `INVALID` (`NotIngestable`) e devolve `StudyRecord`, `SeriesRecord` e
+`InstanceRecord` (DTOs puros). `to_imaging_study_row` / `to_imaging_series_row` /
+`to_imaging_instance_row` preparam as colunas de `imaging_studies` / `imaging_series` /
+`imaging_instances` (tipos de `src/types/imaging.ts`), com `study_id`/`series_id` preenchidos na
+persistência.
+
+**Nada é gravado no Imaging Core ainda.** Antes, é preciso validar contra o schema real:
+unicidade (`imaging_studies_uid_uniq`, `imaging_instances_sop_uniq`), tipos de `study_date`/`study_time`,
+onde guardar `sha256`/`size_bytes` (hoje em `metadata`) e a política de `status` inicial.
+
+## 7. Matching de paciente
+
+`PatientMatchingInput.from_metadata()` normaliza (maiúsculas, sem acento, espaços colapsados) e
+`decide_match(input, candidates)` aplica regras conservadoras:
+
+| Situação | Resultado |
+| --- | --- |
+| sem PatientID | `UNMATCHED` (`no_trusted_identifier`) — **nome + nascimento nunca bastam** |
+| PatientID (mesmo issuer) sem candidato | `UNMATCHED` |
+| PatientID compartilhado por mais de um paciente | `CONFLICT` |
+| candidato único, mas nascimento, sexo ou sobrenome divergem | `CONFLICT` |
+| candidato único, sem divergência | `MATCHED` |
+| mesmo PatientID de **outro** issuer | `UNMATCHED` |
+
+Nenhuma associação automática é feita nesta sprint. `UNMATCHED` e `CONFLICT` vão para revisão
+humana (fila `unmatched` do produto).
+
+## 8. Fora do escopo desta sprint
+
+pynetdicom (C-STORE SCP), Modality Worklist, DICOMweb, thumbnails/preview, OpenCV, RetiSync, IA,
+GPU, SQS/EventBridge, endpoint de upload, `S3StorageProvider`, worker, persistência no Imaging Core.

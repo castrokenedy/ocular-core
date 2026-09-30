@@ -1,0 +1,31 @@
+# Secrets / local environment (the root .gitignore covers these too)
+.env
+.env.*
+!.env.example
+credentials
+credentials.*
+secrets/
+*.pem
+*.key
+*.p12
+*.pfx
+*.crt
+
+# Local DICOM files: may contain PHI — never commit (synthetic fixtures are generated in tests)
+*.dcm
+!tests/fixtures/**/*.dcm
+samples/
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+build/
+dist/
+*.log
+*.tmp

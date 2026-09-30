@@ -1,0 +1,197 @@
+@import url('https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;600;700;800&family=Plus+Jakarta+Sans:wght@500;600;700;800&display=swap');
+
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --font-heading: 'Plus Jakarta Sans', ui-sans-serif, system-ui, sans-serif;
+  --font-body: 'Manrope', ui-sans-serif, system-ui, sans-serif;
+  --font-label: 'Manrope', ui-sans-serif, system-ui, sans-serif;
+
+  /* Background — neutral, near-white */
+  --background-50: 0.992 0.003 210;
+  --background-100: 0.975 0.005 210;
+  --background-200: 0.940 0.010 210;
+  --background-300: 0.880 0.015 210;
+  --background-400: 0.760 0.020 210;
+  --background-500: 0.650 0.020 210;
+  --background-600: 0.550 0.020 210;
+  --background-700: 0.450 0.020 210;
+  --background-800: 0.360 0.020 210;
+  --background-900: 0.280 0.020 210;
+  --background-950: 0.210 0.020 210;
+
+  /* Foreground — dark slate text */
+  --foreground-50: 0.970 0.005 240;
+  --foreground-100: 0.930 0.008 240;
+  --foreground-200: 0.870 0.010 240;
+  --foreground-300: 0.760 0.015 240;
+  --foreground-400: 0.620 0.020 240;
+  --foreground-500: 0.520 0.020 240;
+  --foreground-600: 0.440 0.020 240;
+  --foreground-700: 0.370 0.020 240;
+  --foreground-800: 0.280 0.015 240;
+  --foreground-900: 0.220 0.015 240;
+  --foreground-950: 0.170 0.010 240;
+
+  /* Primary — clinical teal */
+  --primary-50: 0.985 0.008 190;
+  --primary-100: 0.955 0.025 190;
+  --primary-200: 0.900 0.050 190;
+  --primary-300: 0.830 0.070 190;
+  --primary-400: 0.730 0.090 190;
+  --primary-500: 0.620 0.110 190;
+  --primary-600: 0.550 0.110 190;
+  --primary-700: 0.480 0.100 190;
+  --primary-800: 0.400 0.080 190;
+  --primary-900: 0.330 0.060 190;
+  --primary-950: 0.240 0.040 190;
+
+  /* Accent — cyan-blue */
+  --accent-50: 0.985 0.010 220;
+  --accent-100: 0.955 0.030 220;
+  --accent-200: 0.900 0.050 220;
+  --accent-300: 0.820 0.080 220;
+  --accent-400: 0.720 0.110 220;
+  --accent-500: 0.640 0.130 220;
+  --accent-600: 0.560 0.130 220;
+  --accent-700: 0.490 0.110 220;
+  --accent-800: 0.410 0.090 220;
+  --accent-900: 0.340 0.070 220;
+  --accent-950: 0.250 0.050 220;
+
+  /* Secondary — slate support */
+  --secondary-50: 0.985 0.004 260;
+  --secondary-100: 0.960 0.006 260;
+  --secondary-200: 0.920 0.010 260;
+  --secondary-300: 0.830 0.012 260;
+  --secondary-400: 0.700 0.015 260;
+  --secondary-500: 0.580 0.015 260;
+  --secondary-600: 0.500 0.015 260;
+  --secondary-700: 0.420 0.015 260;
+  --secondary-800: 0.330 0.012 260;
+  --secondary-900: 0.260 0.010 260;
+  --secondary-950: 0.190 0.010 260;
+}
+
+.dark {
+  --background-50: 0.190 0.020 210;
+  --background-100: 0.210 0.020 210;
+  --background-200: 0.240 0.020 210;
+  --background-300: 0.290 0.020 210;
+  --background-400: 0.340 0.020 210;
+  --background-500: 0.410 0.020 210;
+  --background-600: 0.480 0.020 210;
+  --background-700: 0.560 0.020 210;
+  --background-800: 0.680 0.020 210;
+  --background-900: 0.800 0.020 210;
+  --background-950: 0.920 0.020 210;
+
+  --foreground-50: 0.170 0.010 240;
+  --foreground-100: 0.220 0.015 240;
+  --foreground-200: 0.280 0.015 240;
+  --foreground-300: 0.370 0.020 240;
+  --foreground-400: 0.440 0.020 240;
+  --foreground-500: 0.520 0.020 240;
+  --foreground-600: 0.620 0.020 240;
+  --foreground-700: 0.760 0.015 240;
+  --foreground-800: 0.870 0.010 240;
+  --foreground-900: 0.930 0.008 240;
+  --foreground-950: 0.970 0.005 240;
+
+  --primary-50: 0.240 0.040 190;
+  --primary-100: 0.330 0.060 190;
+  --primary-200: 0.400 0.080 190;
+  --primary-300: 0.480 0.100 190;
+  --primary-400: 0.550 0.110 190;
+  --primary-500: 0.620 0.110 190;
+  --primary-600: 0.730 0.090 190;
+  --primary-700: 0.830 0.070 190;
+  --primary-800: 0.900 0.050 190;
+  --primary-900: 0.955 0.025 190;
+  --primary-950: 0.985 0.008 190;
+
+  --accent-50: 0.250 0.050 220;
+  --accent-100: 0.340 0.070 220;
+  --accent-200: 0.410 0.090 220;
+  --accent-300: 0.490 0.110 220;
+  --accent-400: 0.560 0.130 220;
+  --accent-500: 0.640 0.130 220;
+  --accent-600: 0.720 0.110 220;
+  --accent-700: 0.820 0.080 220;
+  --accent-800: 0.900 0.050 220;
+  --accent-900: 0.955 0.030 220;
+  --accent-950: 0.985 0.010 220;
+
+  --secondary-50: 0.190 0.010 260;
+  --secondary-100: 0.260 0.010 260;
+  --secondary-200: 0.330 0.012 260;
+  --secondary-300: 0.420 0.015 260;
+  --secondary-400: 0.500 0.015 260;
+  --secondary-500: 0.580 0.015 260;
+  --secondary-600: 0.700 0.015 260;
+  --secondary-700: 0.830 0.012 260;
+  --secondary-800: 0.920 0.010 260;
+  --secondary-900: 0.960 0.006 260;
+  --secondary-950: 0.985 0.004 260;
+}
+
+html, body, #root {
+  height: 100%;
+}
+
+body {
+  font-family: var(--font-body);
+  background-color: oklch(var(--background-50));
+  color: oklch(var(--foreground-900));
+  -webkit-font-smoothing: antialiased;
+  -moz-osx-font-smoothing: grayscale;
+}
+
+h1, h2, h3, h4, h5, h6 {
+  font-family: var(--font-heading);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+::-webkit-scrollbar-thumb {
+  background-color: oklch(var(--background-300));
+  border-radius: 8px;
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+::-webkit-scrollbar-thumb:hover {
+  background-color: oklch(var(--background-400));
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+/* Data-flow pulse used in the problem/device flow diagrams */
+@keyframes flowPulse {
+  0%, 100% {
+    opacity: 0.25;
+    transform: scale(0.85);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1);
+  }
+}
+
+.flow-dot {
+  animation: flowPulse 2.2s ease-in-out infinite;
+}
+
+/* Anti-spam honeypot field — hidden from real users via stylesheet */
+.demo-hp {
+  position: absolute !important;
+  left: -9999px !important;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  opacity: 0;
+}
