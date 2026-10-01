@@ -90,6 +90,10 @@ class ObjectStorageProvider(Protocol):
 
     async def head(self, key: str) -> ObjectMetadata | None: ...
 
+    async def download_to(self, key: str, destination: Path) -> bool:
+        """Copy the stored object to a local file (streamed). False when missing."""
+        ...
+
     async def read_sha256(self, key: str) -> str | None:
         """Streams the stored object back and hashes it (strong integrity check).
         None when the object does not exist."""

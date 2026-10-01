@@ -10,6 +10,9 @@ comando; o banco é criado só pelas migrations; nada é exposto além de `127.0
 | `minio-init` | idem (usa `mc`) | *one-shot*: bucket privado + versionamento + usuário least-privilege | — |
 | `migrate` | imagem do Gateway | *one-shot*: `alembic upgrade head` | — |
 | `gateway` | imagem do Gateway | API FastAPI + CLI | `127.0.0.1:8000` |
+| `imaging-worker` | imagem do Gateway | `python -m app.worker`: processa jobs → THUMBNAIL/PREVIEW no MinIO; heartbeat em `imaging_workers` | — |
+| `connector-credentials` | imagem do Gateway | *one-shot* (dev): emite a credencial do connector e grava o token num volume privado | — |
+| `connector` | `../connector` | OCULAR Connector: C-ECHO/C-STORE SCP, spool durável, sync | DIMSE `127.0.0.1:11112`, health `127.0.0.1:18081` |
 
 As imagens oficiais `minio/minio` deixaram de ser publicadas; a Chainguard publica um build
 mantido do mesmo servidor. Para usar outra: `MINIO_IMAGE=... docker compose up -d`.
@@ -71,6 +74,37 @@ python -m app.cli ingest-dicom sample.dcm
 Via HTTP (Admin API, JWT do provedor de identidade + membership em `org_members`):
 `GET /api/v1/admin/imaging/studies/{study_id}` → Study → Series → Instance → objeto (sem PHI).
 
+## 2b. Pelo OCULAR Connector (DICOM C-STORE, offline-first)
+
+```bash
+python -m ocular_connector generate-test-dicom sample.dcm      # venv com connector/ instalado
+python -m ocular_connector send-dicom sample.dcm --host 127.0.0.1 --port 11112 \
+       --called-aet OCULAR_CONNECTOR --calling-aet OCULAR_SENDER
+docker compose exec connector python -m ocular_connector status
+curl http://127.0.0.1:18081/health/ready
+```
+
+O connector **não** depende do gateway no compose: `docker compose stop gateway`, envie
+exames, reinicie o connector (`docker compose restart connector` ou
+`up -d --force-recreate connector` — o spool fica no volume `connector-data`) e
+`docker compose start gateway`: os itens viram `SYNCED` sozinhos. Detalhes:
+[../../connector/README.md](../../connector/README.md).
+
+## 2c. Processamento e Viewer API
+
+```bash
+docker compose exec gateway python -m app.cli worker-status
+docker compose exec gateway python -m app.cli show-derivatives <instance_id>
+docker compose exec gateway python -m app.cli process-pending-imaging     # backfill idempotente
+TOKEN=$(docker compose exec -T gateway python -m app.cli create-dev-viewer-token | jq -r .token)
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/api/v1/imaging/instances/<instance_id>
+curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/api/v1/imaging/derivatives/<derivative_id>/access
+# → "url": URL assinada (5 min) para http://127.0.0.1:59000/… — abre no navegador
+```
+
+O `create-dev-viewer-token` usa o segredo HS256 **de desenvolvimento** do compose
+(`ADMIN_JWT_HS256_SECRET`); em produção vale o JWKS do provedor de identidade.
+
 ## 3. Verificar o objeto no MinIO
 
 ```bash
@@ -101,7 +135,8 @@ docker compose down -v        # remove containers + volumes pgdata/miniodata DES
 docker compose up -d --build  # banco recriado só pelas migrations; bucket recriado pelo minio-init
 ```
 
-`-v` apaga apenas os volumes nomeados do projeto `ocular-gateway` (`pgdata`, `miniodata`). Não
+`-v` apaga apenas os volumes nomeados do projeto `ocular-gateway` (`pgdata`, `miniodata`,
+`connector-data` — **inclui o spool do connector** — e `connector-secrets`). Não
 afeta Supabase, Readdy nem outros projetos compose. Para um lab paralelo isolado (ex.: CI ou
 outra sessão), use outro nome de projeto e outras portas:
 

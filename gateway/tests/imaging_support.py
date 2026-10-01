@@ -100,6 +100,10 @@ class SpyStorage:
         self.calls.append("head")
         return await self.inner.head(key)
 
+    async def download_to(self, key: str, destination: Path) -> bool:
+        self.calls.append("download_to")
+        return await self.inner.download_to(key, destination)
+
     async def read_sha256(self, key: str) -> str | None:
         self.calls.append("read_sha256")
         if self.corrupt_readback:

@@ -56,6 +56,11 @@ async def _recreate_database(url: str) -> None:
         async with admin.connect() as conn:
             await conn.execute(text(f'DROP DATABASE IF EXISTS "{parsed.database}" WITH (FORCE)'))
             await conn.execute(text(f'CREATE DATABASE "{parsed.database}"'))
+            # Throw-away test database only: commits need not wait for fsync (slow disks).
+            # The Local Lab / real databases keep full durability.
+            await conn.execute(
+                text(f'ALTER DATABASE "{parsed.database}" SET synchronous_commit TO off')
+            )
     finally:
         await admin.dispose()
 

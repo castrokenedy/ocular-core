@@ -40,7 +40,7 @@ Ambiente: [LOCAL_LAB.md](LOCAL_LAB.md).
       ▼
  POST /ingestion/sessions/{id}/complete → processing_job  [PRONTO: idempotente]
       ▼
- Worker dicom_validation (inspect_file + mapping)         [FUTURO]
+ Imaging worker: classificação + THUMBNAIL/PREVIEW (WebP)  [PRONTO: Sprint 04E-A]
       ▼
  Imaging Core: imaging_studies / imaging_series / imaging_instances   [PRONTO: migration 0005, banco local]
 ```
@@ -186,3 +186,15 @@ humana (fila `unmatched` do produto).
 pynetdicom (C-STORE SCP), Modality Worklist, DICOMweb, thumbnails/preview, OpenCV, RetiSync, IA,
 GPU, SQS/EventBridge, endpoint de upload do connector, worker. (`S3StorageProvider` e a
 persistência no Imaging Core foram entregues na Sprint 04C.)
+
+## 9. Processamento de imagem e Viewer (Sprint 04E-A)
+
+Depois que a instância vira `stored`, o job criado na mesma transação é consumido pelo
+**imaging worker** (processo separado). Fluxo: classificação (`RENDERABLE_2D` / `MULTIFRAME` /
+`DOCUMENT` / `UNSUPPORTED`) → render de um frame com as transformações DICOM → derivatives
+WebP versionados em `imaging_derivatives` → Viewer API com URL assinada. O original nunca é
+escrito. Detalhes:
+
+- arquitetura, fila, lease, idempotência: [IMAGING_PROCESSING_ARCHITECTURE.md](IMAGING_PROCESSING_ARCHITECTURE.md)
+- o que é renderizado e como: [DICOM_RENDERING_SUPPORT.md](DICOM_RENDERING_SUPPORT.md)
+- contrato para o frontend: [VIEWER_API_CONTRACT.md](VIEWER_API_CONTRACT.md)

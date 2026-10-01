@@ -173,6 +173,35 @@ Estado terminal: `completed`, `expired`. Transição inválida → HTTP `409`. `
 
 ---
 
+## 6b. Upload de instância DICOM (Sprint 04D — OCULAR Connector)
+
+### `POST /api/v1/ingestion/dicom-instances`
+
+Scope `ingestion:create` (o mesmo da criação de sessão — enviar uma instância é criar dados de ingestão; nenhum scope novo). Um arquivo DICOM Part 10 por requisição, corpo binário.
+
+| Header | Obrigatório | Descrição |
+| --- | --- | --- |
+| `Authorization: Bearer <token>` | sim | organização e connector vêm só da credencial |
+| `Content-Type: application/dicom` | sim | |
+| `X-Content-SHA256` | sim | SHA-256 hex do corpo; divergência → 400 antes de persistir |
+| `X-Correlation-ID` | não | o Connector envia o id do item do spool |
+
+Resposta (sem PHI): `status` (`stored`/`duplicate`), `duplicated`, `organizationId`, `studyId`,
+`seriesId`, `instanceId`, `studyInstanceUID`, `seriesInstanceUID`, `sopInstanceUID`, `sha256`,
+`sizeBytes`, `processingJobId`.
+
+| HTTP | Código | Quando |
+| --- | --- | --- |
+| 201 | — | armazenado (original write-once no S3 + Study/Series/Instance) |
+| 200 | — | mesmo `SOPInstanceUID` + mesmo SHA-256 já armazenado (idempotente) |
+| 400 | `INVALID_REQUEST` | Content-Type, checksum ausente/inválido/divergente, corpo vazio |
+| 409 | `DICOM_INSTANCE_CONFLICT` / `DICOM_SERIES_CONFLICT` | mesmo SOP com outros bytes / série de outro estudo |
+| 413 | `PAYLOAD_TOO_LARGE` | acima de `MAX_DICOM_UPLOAD_BYTES` (1 GiB) |
+| 422 | `DICOM_INVALID` | não é DICOM ingerível |
+| 503 | `STORAGE_UNAVAILABLE` / `DATABASE_UNAVAILABLE` | transitório; reenviar é seguro |
+
+---
+
 ## 7. Correlation ID e Request ID
 
 - **Request ID:** identifica uma única request HTTP. Gerado no Gateway se `X-Request-ID` não vier.

@@ -4,7 +4,8 @@ RequestContextMiddleware — outermost application middleware:
   * resolves request_id / correlation_id (X-Request-ID / X-Correlation-ID)
   * binds them to contextvars for logs, events and jobs
   * echoes both headers on every response (errors included)
-  * enforces the JSON body size limit (Content-Length and streamed bytes)
+  * enforces the body size limit (Content-Length and streamed bytes); JSON routes use
+    MAX_JSON_BODY_BYTES, routes listed in `body_limits` (DICOM upload) their own limit
   * emits one structured access log line per request
   * last-resort error boundary: unexpected exceptions become INTERNAL_ERROR (500)
     with no stack trace in the response.
@@ -42,9 +43,22 @@ class _BodyTooLarge(StarletteHTTPException):
 
 
 class RequestContextMiddleware:
-    def __init__(self, app: ASGIApp, *, max_body_bytes: int) -> None:
+    def __init__(
+        self,
+        app: ASGIApp,
+        *,
+        max_body_bytes: int,
+        body_limits: tuple[tuple[str, int], ...] = (),
+    ) -> None:
         self.app = app
         self.max_body_bytes = max_body_bytes
+        self.body_limits = body_limits  # (exact path, limit)
+
+    def _limit_for(self, path: str) -> int:
+        for route, limit in self.body_limits:
+            if path == route:
+                return limit
+        return self.max_body_bytes
 
     async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
         if scope["type"] != "http":
@@ -76,19 +90,20 @@ class RequestContextMiddleware:
             await send(message)
 
         received = 0
+        max_body_bytes = self._limit_for(str(scope.get("path", "")))
 
         async def limited_receive() -> Message:
             nonlocal received
             message = await receive()
             if message["type"] == "http.request":
                 received += len(message.get("body", b""))
-                if received > self.max_body_bytes:
+                if received > max_body_bytes:
                     raise _BodyTooLarge()
             return message
 
         try:
             declared = headers.get("content-length")
-            if declared is not None and declared.isdigit() and int(declared) > self.max_body_bytes:
+            if declared is not None and declared.isdigit() and int(declared) > max_body_bytes:
                 await self._send_error(send_with_ids, PayloadTooLarge())
             else:
                 await self.app(scope, limited_receive, send_with_ids)

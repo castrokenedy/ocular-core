@@ -1,6 +1,8 @@
 # OCULAR CONNECTOR — SPEC (fundação)
 
-> Especificação do agente local. **Não implementado nesta sprint.**
+> Especificação do agente local. **Implementação v0.1 (Sprint 04D): [`connector/`](connector/README.md)**
+> — C-ECHO/C-STORE SCP, spool durável, sync offline-first com o Gateway. Device discovery,
+> folder watcher e heartbeat continuam planejados.
 
 ## Ocular Gateway ≠ Ocular Connector
 

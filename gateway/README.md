@@ -30,6 +30,10 @@ GPU, SQS/EventBridge, deploy AWS.
 | [docs/DICOM_PIPELINE.md](docs/DICOM_PIPELINE.md) | pipeline DICOM, validação, PHI, CLI |
 | [docs/LOCAL_LAB.md](docs/LOCAL_LAB.md) | Local Lab: criar/resetar, gerar/ingerir/consultar DICOM, verificar objeto no MinIO |
 | [docs/STORAGE_CONSISTENCY.md](docs/STORAGE_CONSISTENCY.md) | consistência PostgreSQL ↔ object storage, idempotência, reconciliação |
+| [docs/IMAGING_PROCESSING_ARCHITECTURE.md](docs/IMAGING_PROCESSING_ARCHITECTURE.md) | imaging worker, fila com lease, derivatives versionados (Sprint 04E-A) |
+| [docs/DICOM_RENDERING_SUPPORT.md](docs/DICOM_RENDERING_SUPPORT.md) | matriz de suporte de renderização DICOM, transformações, codecs |
+| [docs/VIEWER_API_CONTRACT.md](docs/VIEWER_API_CONTRACT.md) | contrato da Viewer API para o frontend |
+| [../connector/README.md](../connector/README.md) | OCULAR Connector (Sprint 04D): C-STORE, spool offline-first, upload `POST /api/v1/ingestion/dicom-instances` |
 
 ## Local Lab (DICOM ponta a ponta)
 

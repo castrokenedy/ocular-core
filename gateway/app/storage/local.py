@@ -122,6 +122,13 @@ class LocalFilesystemStorageProvider:
             return None
         return await asyncio.to_thread(self._head_sync, key, path)
 
+    async def download_to(self, key: str, destination: Path) -> bool:
+        path = self._path(key)
+        if not await asyncio.to_thread(path.is_file):
+            return False
+        await asyncio.to_thread(shutil.copyfile, path, destination)
+        return True
+
     async def read_sha256(self, key: str) -> str | None:
         path = self._path(key)
         if not await asyncio.to_thread(path.is_file):

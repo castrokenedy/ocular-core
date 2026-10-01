@@ -32,3 +32,9 @@ class ProcessingJob(Base):
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     # Gateway addition (migration 0002); also mirrored in metadata.correlation_id (contract §7).
     correlation_id: Mapped[str | None] = mapped_column(Text)
+    # Worker lease / retry bookkeeping (migration 0006).
+    worker_id: Mapped[str | None] = mapped_column(Text)
+    lease_expires_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    next_attempt_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    last_error_code: Mapped[str | None] = mapped_column(Text)
+    pipeline_version: Mapped[int | None] = mapped_column(Integer)

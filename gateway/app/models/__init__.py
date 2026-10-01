@@ -13,7 +13,13 @@ Run scripts/audit_schema.py against a live database before stamping.
 from app.models.base import Base
 from app.models.connector import Connector, ConnectorCredential, Organization, OrgMember
 from app.models.events import AuditLog, EventLog
-from app.models.imaging import ImagingInstance, ImagingSeries, ImagingStudy
+from app.models.imaging import (
+    ImagingDerivative,
+    ImagingInstance,
+    ImagingSeries,
+    ImagingStudy,
+    ImagingWorker,
+)
 from app.models.ingestion import IngestionSession
 from app.models.processing import ProcessingJob
 
@@ -23,9 +29,11 @@ __all__ = [
     "Connector",
     "ConnectorCredential",
     "EventLog",
+    "ImagingDerivative",
     "ImagingInstance",
     "ImagingSeries",
     "ImagingStudy",
+    "ImagingWorker",
     "IngestionSession",
     "OrgMember",
     "Organization",

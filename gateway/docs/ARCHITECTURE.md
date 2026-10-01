@@ -139,6 +139,7 @@ pré-assinada, `If-None-Match: *`, `x-amz-checksum-sha256`, SSE-KMS, Object Lock
 | `0003_credential_expiry_and_admin` | `expires_at`, `org_members` (`IF NOT EXISTS`), índice CONCURRENTLY | `upgrade` | idem |
 | `0004_gateway_role_and_rls` | role `ocular_gateway`, grants mínimos, policies RLS | `upgrade` após revisar policies existentes | idem |
 | `0005_imaging_core` | `imaging_studies/series/instances` (`IF NOT EXISTS`), colunas `sha256`/`storage_*`, unicidade por UID e organização, grants (sem DELETE) + RLS | `upgrade` após auditar duplicatas de `SeriesInstanceUID` | idem |
+| `0006_imaging_processing` | lease/retry em `processing_jobs`, `processing_*` em `imaging_instances`, `imaging_derivatives`, `imaging_workers`, role `ocular_worker` + RLS | `upgrade` | idem |
 
 Banco existente: audit → reconcile (migrations novas) → `stamp 0001_baseline` → `upgrade head` →
 audit. Estado da auditoria do Supabase: [DATABASE_SCHEMA_AUDIT.md](DATABASE_SCHEMA_AUDIT.md).
@@ -157,3 +158,12 @@ Roles, grants e RLS: [DATABASE_SECURITY.md](DATABASE_SECURITY.md). Tabela de ver
   collector**. Sem `/metrics`.
 - `pydicom` é dependência principal; pynetdicom, NumPy, OpenCV e scikit-image seguem no extra
   `imaging`, **não** instalados na imagem.
+
+## 11. Imaging worker e Viewer API (Sprint 04E-A)
+
+Um segundo processo, com o mesmo código e a mesma imagem (`python -m app.worker`), consome os
+jobs de processamento por claim com lease no PostgreSQL e grava derivatives versionados no
+object storage. O processo HTTP não faz processamento de pixels. A Viewer API
+(`/api/v1/imaging/*`, JWT de usuário + membership) lê o modelo e emite URLs assinadas
+temporárias. Ver [IMAGING_PROCESSING_ARCHITECTURE.md](IMAGING_PROCESSING_ARCHITECTURE.md) e
+[VIEWER_API_CONTRACT.md](VIEWER_API_CONTRACT.md).

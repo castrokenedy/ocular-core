@@ -17,6 +17,8 @@ na §5.
 | `POST /api/v1/ingestion/sessions` | `ingestion:create` | IMPLEMENTED · TESTED | `test_ingestion.py`, `test_concurrency.py`, `test_idempotency_race.py` |
 | `GET /api/v1/ingestion/sessions/{id}` | `ingestion:read` | IMPLEMENTED · TESTED | `test_ingestion.py` |
 | `POST /api/v1/ingestion/sessions/{id}/complete` | `ingestion:complete` | IMPLEMENTED · TESTED (idempotente) | `test_ingestion.py`, `test_complete_idempotency.py`, `test_concurrency.py` |
+| `POST /api/v1/ingestion/dicom-instances` | `ingestion:create` | IMPLEMENTED · TESTED (Sprint 04D; usado pelo OCULAR Connector) | `test_dicom_upload_api.py`, `connector/tests/test_offline_e2e.py` |
+| `GET /api/v1/admin/imaging/studies/{id}` | JWT admin | IMPLEMENTED · TESTED (Sprint 04C) | `test_imaging_api.py` |
 | `GET /api/v1/admin/connectors` | JWT admin | IMPLEMENTED · TESTED | `test_admin_api.py` |
 | `POST /api/v1/admin/connectors` | JWT admin | IMPLEMENTED · TESTED | `test_admin_api.py` |
 | `POST /api/v1/admin/connectors/{id}/disable` · `/enable` | JWT admin | IMPLEMENTED · TESTED | `test_admin_api.py` |

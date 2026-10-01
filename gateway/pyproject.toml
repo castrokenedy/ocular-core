@@ -21,6 +21,10 @@ dependencies = [
     "pydicom>=3.0,<4.0",
     # S3StorageProvider (AWS S3 / MinIO). >=1.35.36: If-None-Match on PutObject.
     "boto3>=1.35.36,<2.0",
+    # Imaging worker (Sprint 04E-A): pixel decoding/rendering. Pillow also provides
+    # pydicom's JPEG Baseline/Extended and JPEG 2000 decoders + the WebP encoder.
+    "numpy>=2.0,<3.0",
+    "pillow>=11.0,<13.0",
 ]
 
 [project.optional-dependencies]
@@ -34,7 +38,6 @@ dev = [
 # Imaging stack for later phases (pydicom itself is already a core dependency).
 imaging = [
     "pynetdicom>=2.1",
-    "numpy>=1.26",
     "opencv-python-headless>=4.10",
     "scikit-image>=0.24",
 ]

@@ -1,10 +1,12 @@
-# OCULAR Local Lab: PostgreSQL + MinIO (S3) + one-off bootstrap jobs + Gateway.
+# OCULAR Local Lab: PostgreSQL + MinIO (S3) + one-off bootstrap jobs + Gateway + Connector.
 #
 #   docker compose up -d --build
 #     postgres ─┐
 #               ├─ migrate     (alembic upgrade head, exits)
 #     minio ────┼─ minio-init  (private bucket + least-privilege user, exits)
 #               └─ gateway     (:8000)
+#     imaging-worker (jobs → derivatives)
+#     connector-credentials (dev token → volume)   connector (DIMSE :11112, health :18081 no host)
 #
 # Every credential below is a LOCAL-ONLY placeholder — override via environment/.env.
 # Host ports bind to 127.0.0.1 only: nothing is exposed to the network by default.
@@ -90,6 +92,13 @@ services:
       S3_ENDPOINT_URL: http://minio:9000
       S3_REGION: us-east-1
       S3_FORCE_PATH_STYLE: "true"
+      # presigned URLs must point at an address the browser can reach (not http://minio:9000)
+      S3_PRESIGN_ENDPOINT_URL: http://127.0.0.1:${MINIO_API_HOST_PORT:-59000}
+      # DEV ONLY user JWTs for the Admin/Viewer API (python -m app.cli create-dev-viewer-token).
+      # Production uses the identity provider's JWKS (ADMIN_JWT_JWKS_URL), never this secret.
+      ADMIN_JWT_ISSUER: ${ADMIN_JWT_ISSUER:-http://local-lab.ocular/auth}
+      ADMIN_JWT_HS256_SECRET: ${ADMIN_JWT_HS256_SECRET:-ocular_local_lab_only_hs256_secret_not_for_prod}
+      ADMIN_JWT_ALGORITHMS: ${ADMIN_JWT_ALGORITHMS:-HS256}
     depends_on:
       postgres:
         condition: service_healthy
@@ -111,6 +120,87 @@ services:
     security_opt:
       - no-new-privileges:true
 
+  imaging-worker:
+    # Separate process from the HTTP gateway: consumes imaging processing jobs from
+    # PostgreSQL (lease-based claim) and writes versioned derivatives to MinIO.
+    build: .
+    command: ["python", "-m", "app.worker", "run"]
+    environment: *gateway-env
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      minio-init:
+        condition: service_completed_successfully
+    healthcheck:
+      # heartbeat row in imaging_workers (no HTTP server just to say "alive")
+      test: ["CMD", "python", "-m", "app.worker", "healthcheck"]
+      interval: 30s
+      timeout: 10s
+      start_period: 20s
+      retries: 3
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp  # the original is downloaded to a private temp dir while rendering
+    security_opt:
+      - no-new-privileges:true
+
+  connector-credentials:
+    # DEV ONLY: issues a Local Lab connector credential once and hands the token to
+    # the connector through a file on a private volume (never printed or logged).
+    build: .
+    user: "0:0"
+    entrypoint:
+      - sh
+      - -c
+      - >-
+        python -m app.cli create-dev-connector
+        --org-id 0c0de000-0000-4000-8000-00000000001a
+        --org-name "OCULAR Local Lab (development)"
+        --connector-name "Local Lab Connector"
+        --token-file /secrets/connector-token --if-missing &&
+        chown 10001:10001 /secrets/connector-token && chmod 0400 /secrets/connector-token
+    environment: *gateway-env
+    volumes:
+      - connector-secrets:/secrets
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+
+  connector:
+    # On-premises agent. Deliberately NO depends_on the gateway: it must receive
+    # exams (C-STORE) while the cloud is offline and sync when it comes back.
+    build: ../connector
+    environment:
+      OCULAR_ENV: development
+      LOG_FORMAT: json
+      LOG_LEVEL: INFO
+      CONNECTOR_AE_TITLE: ${CONNECTOR_AE_TITLE:-OCULAR_CONNECTOR}
+      CONNECTOR_ALLOWED_CALLING_AETS: ${CONNECTOR_ALLOWED_CALLING_AETS:-OCULAR_SENDER}
+      CONNECTOR_DICOM_PORT: "11112"
+      CONNECTOR_HEALTH_HOST: 0.0.0.0
+      CONNECTOR_HEALTH_PORT: "8081"
+      CONNECTOR_MIN_FREE_DISK_BYTES: ${CONNECTOR_MIN_FREE_DISK_BYTES:-104857600}
+      CONNECTOR_GATEWAY_URL: http://gateway:8000   # dev only: production requires https
+      CONNECTOR_TOKEN_FILE: /run/ocular-secrets/connector-token
+      CONNECTOR_SYNC_POLL_SECONDS: "2"
+      CONNECTOR_SYNC_BACKOFF_BASE_SECONDS: "1"
+      CONNECTOR_SYNC_BACKOFF_MAX_SECONDS: "15"
+    ports:
+      - "127.0.0.1:${CONNECTOR_DICOM_HOST_PORT:-11112}:11112"  # DIMSE: clinic LAN only
+      - "127.0.0.1:${CONNECTOR_HEALTH_HOST_PORT:-18081}:8081"
+    volumes:
+      - connector-data:/var/lib/ocular-connector      # spool + SQLite: survives container recreation
+      - connector-secrets:/run/ocular-secrets:ro
+    stop_grace_period: 30s
+    read_only: true
+    tmpfs:
+      - /tmp
+    security_opt:
+      - no-new-privileges:true
+
 volumes:
   pgdata:
   miniodata:
+  connector-data:
+  connector-secrets:

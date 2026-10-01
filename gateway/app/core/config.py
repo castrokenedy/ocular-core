@@ -109,6 +109,29 @@ class Settings(BaseSettings):
     s3_server_side_encryption: str | None = None  # AES256 | aws:kms
     s3_sse_kms_key_id: str | None = None
     s3_connect_timeout_seconds: float = 5.0
+    # Address embedded in presigned URLs (what browsers can reach). Unset = S3_ENDPOINT_URL.
+    s3_presign_endpoint_url: str | None = None
+    # --- imaging processing (worker) and Viewer API -----------------------
+    imaging_thumbnail_max_dimension: int = 256
+    imaging_preview_max_dimension: int = 1024
+    imaging_thumbnail_quality: int = 80
+    imaging_preview_quality: int = 90
+    imaging_worker_poll_seconds: float = 2.0
+    imaging_worker_lease_seconds: int = 300
+    imaging_worker_heartbeat_seconds: float = 15.0
+    imaging_worker_retry_base_seconds: float = 10.0
+    imaging_worker_retry_max_seconds: float = 600.0
+    viewer_signed_url_ttl_seconds: int = 300
+    viewer_page_size_default: int = 50
+    viewer_page_size_max: int = 200
+    # org_members.role values allowed to use the Viewer API (confirm against real data).
+    viewer_allowed_roles: Annotated[list[str], NoDecode] = Field(
+        default_factory=lambda: ["owner", "admin", "member", "clinician", "doctor", "technician"]
+    )
+
+    # --- DICOM upload from connectors (POST /api/v1/ingestion/dicom-instances) ---
+    max_dicom_upload_bytes: int = 1024 * 1024 * 1024  # 1 GiB per instance
+    dicom_upload_tmp_dir: str | None = None  # None = system temp dir (tmpfs in the container)
     s3_read_timeout_seconds: float = 60.0
 
     # --- observability ---------------------------------------------------
@@ -119,6 +142,7 @@ class Settings(BaseSettings):
         "connector_token_prefixes",
         "admin_jwt_algorithms",
         "admin_allowed_roles",
+        "viewer_allowed_roles",
         mode="before",
     )
     @classmethod
@@ -132,6 +156,7 @@ class Settings(BaseSettings):
         "admin_jwt_issuer",
         "admin_jwt_hs256_secret",
         "s3_endpoint_url",
+        "s3_presign_endpoint_url",
         "s3_bucket",
         "s3_access_key_id",
         "s3_secret_access_key",

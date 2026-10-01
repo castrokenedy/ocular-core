@@ -74,6 +74,7 @@ from app.domain.patients.matching import (
 from app.domain.processing.jobs import JobPriority, JobStatus, JobType
 from app.events.database import DatabaseEventPublisher
 from app.events.publisher import DomainEvent, EventPublisher
+from app.imaging.vocabulary import PIPELINE_VERSION
 from app.models import ImagingInstance, ImagingSeries, ImagingStudy, ProcessingJob
 from app.repositories.audit import AuditLogRepository
 from app.repositories.imaging import STORAGE_PENDING, STORAGE_STORED, ImagingRepository
@@ -627,6 +628,8 @@ class DicomIngestionService:
                 max_attempts=self._max_attempts,
                 priority=JobPriority.NORMAL,
                 correlation_id=correlation_id,
+                # consumed by the imaging worker (app/workers); one per pipeline version
+                pipeline_version=PIPELINE_VERSION,
                 metadata_={
                     "trigger": "imaging.instance.stored",
                     "study_id": str(intent.study.id),

@@ -29,6 +29,25 @@ python -m app.cli show-study STUDY_ID [--org-id UUID] [--verify-storage]
 
 python -m app.cli reconcile-imaging [--org-id UUID] [--older-than-minutes N]
     Completes `pending` intents whose object is present and verified.
+
+python -m app.cli process-pending-imaging [--org-id UUID] [--limit N]
+    Backfill: enqueue one imaging processing job per stored instance that has none
+    for the current pipeline version (idempotent). The worker does the rest.
+
+python -m app.cli process-instance INSTANCE_ID
+    Development: run the imaging pipeline for one instance synchronously (same
+    service the worker uses). Idempotent.
+
+python -m app.cli show-derivatives INSTANCE_ID
+    Derivatives and processing state of an instance (no PHI, no signed URLs).
+
+python -m app.cli worker-status
+    Imaging worker heartbeats (imaging_workers).
+
+python -m app.cli create-dev-viewer-token [--org-id UUID] [--role clinician] [--hours 8]
+    DEVELOPMENT ONLY: adds a user to org_members and prints a user JWT signed with
+    ADMIN_JWT_HS256_SECRET (Local Lab) to call the Viewer/Admin API. Refused in
+    staging/production and when no HS256 secret is configured.
 """
 
 from __future__ import annotations
@@ -121,6 +140,15 @@ def main(argv: list[str] | None = None) -> int:
     create.add_argument("--org-name", default="Clínica Demo")
     create.add_argument("--org-id", default=None)
     create.add_argument("--connector-name", default="Connector Dev")
+    create.add_argument(
+        "--token-file",
+        type=Path,
+        default=None,
+        help="write the token to this file (mode 0600) instead of printing it",
+    )
+    create.add_argument(
+        "--if-missing", action="store_true", help="with --token-file: do nothing if it exists"
+    )
     inspect = sub.add_parser("inspect-dicom", help="Safe, read-only inspection of a DICOM file.")
     inspect.add_argument("file", type=Path)
     inspect.add_argument("--json", action="store_true", help="machine-readable output")
@@ -148,8 +176,28 @@ def main(argv: list[str] | None = None) -> int:
     reconcile = sub.add_parser("reconcile-imaging", help="Complete verified pending intents.")
     reconcile.add_argument("--org-id", type=uuid.UUID, default=LOCAL_LAB_ORG_ID)
     reconcile.add_argument("--older-than-minutes", type=float, default=15.0)
+    backfill = sub.add_parser("process-pending-imaging", help="Enqueue missing imaging jobs.")
+    backfill.add_argument("--org-id", type=uuid.UUID, default=None)
+    backfill.add_argument("--limit", type=int, default=1000)
+    process = sub.add_parser("process-instance", help="Run the imaging pipeline now (dev).")
+    process.add_argument("instance_id", type=uuid.UUID)
+    derivatives_cmd = sub.add_parser("show-derivatives", help="Derivatives of an instance.")
+    derivatives_cmd.add_argument("instance_id", type=uuid.UUID)
+    sub.add_parser("worker-status", help="Imaging worker heartbeats.")
+    viewer_token = sub.add_parser("create-dev-viewer-token", help="Dev user JWT (Local Lab).")
+    viewer_token.add_argument("--org-id", type=uuid.UUID, default=None)
+    viewer_token.add_argument("--role", default="clinician")
+    viewer_token.add_argument("--hours", type=float, default=8.0)
     args = parser.parse_args(argv)
-    if args.command in {"ingest-dicom", "show-study", "reconcile-imaging"}:
+    if args.command in {
+        "ingest-dicom",
+        "show-study",
+        "reconcile-imaging",
+        "process-pending-imaging",
+        "process-instance",
+        "show-derivatives",
+        "worker-status",
+    }:
         _configure_cli_logging()
 
     if args.command == "generate-test-dicom":
@@ -170,6 +218,28 @@ def main(argv: list[str] | None = None) -> int:
         )
         _write_json(report)
         return code
+    if args.command == "process-pending-imaging":
+        code, report = asyncio.run(process_pending_imaging(args.org_id, args.limit))
+        _write_json(report)
+        return code
+    if args.command == "process-instance":
+        code, report = asyncio.run(process_instance(args.instance_id))
+        _write_json(report)
+        return code
+    if args.command == "show-derivatives":
+        code, report = asyncio.run(show_derivatives(args.instance_id))
+        _write_json(report)
+        return code
+    if args.command == "create-dev-viewer-token":
+        code, report = asyncio.run(
+            create_dev_viewer_token(args.org_id or LOCAL_LAB_ORG_ID, args.role, args.hours)
+        )
+        _write_json(report)
+        return code
+    if args.command == "worker-status":
+        code, report = asyncio.run(worker_status())
+        _write_json(report)
+        return code
     if args.command == "reconcile-imaging":
         code, report = asyncio.run(
             reconcile_imaging(args.org_id, timedelta(minutes=args.older_than_minutes))
@@ -177,7 +247,15 @@ def main(argv: list[str] | None = None) -> int:
         _write_json(report)
         return code
     if args.command == "create-dev-connector":
+        if args.token_file is not None and args.if_missing and args.token_file.exists():
+            sys.stderr.write("Token file already exists; nothing issued.\n")
+            return 0
         result = asyncio.run(create_dev_connector(args.org_name, args.org_id, args.connector_name))
+        if args.token_file is not None:
+            write_token_file(args.token_file, result.pop("token"))
+            sys.stdout.write(json.dumps({**result, "tokenFile": str(args.token_file)}, indent=2))
+            sys.stdout.write("\n")
+            return 0
         sys.stdout.write(json.dumps(result, indent=2) + "\n")
         sys.stderr.write("The token above is shown only once and is not stored in plaintext.\n")
         return 0
@@ -252,14 +330,23 @@ def inspect_dicom(path: Path, *, as_json: bool, show_phi: bool) -> int:
     inspection = inspect_file(path)
     report = inspection_report(inspection, show_phi=show_phi)
     if as_json:
-        sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+        sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False, default=str) + "\n")
     else:
         sys.stdout.write(_render_text(report))
     return 2 if inspection.validation.status is ValidationStatus.INVALID else 0
 
 
+def write_token_file(path: Path, token: str) -> None:
+    """Dev bootstrap (Local Lab): hand the token to the connector through a file
+    readable only by the owner — never printed, never logged."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w", encoding="ascii") as handle:
+        handle.write(token + "\n")
+
+
 def _write_json(report: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False) + "\n")
+    sys.stdout.write(json.dumps(report, indent=2, ensure_ascii=False, default=str) + "\n")
 
 
 def _configure_cli_logging() -> None:
@@ -406,6 +493,218 @@ async def reconcile_imaging(
     finally:
         await engine.dispose()
     return EXIT_OK, report.to_dict()
+
+
+# ------------------------------------------------------------ imaging processing (Sprint 04E-A)
+
+
+async def process_pending_imaging(
+    organization_id: uuid.UUID | None, limit: int = 1000, *, settings: Settings | None = None
+) -> tuple[int, dict[str, Any]]:
+    from app.imaging.vocabulary import PIPELINE_VERSION
+    from app.workers.queue import enqueue_missing_imaging_jobs
+
+    settings = settings or get_settings()
+    _refuse_production(settings, "process-pending-imaging")
+    engine = create_engine(settings)
+    try:
+        async with create_sessionmaker(engine)() as session:
+            created = await enqueue_missing_imaging_jobs(
+                session,
+                pipeline_version=PIPELINE_VERSION,
+                max_attempts=settings.processing_job_max_attempts,
+                organization_id=organization_id,
+                limit=limit,
+            )
+            await session.commit()
+    finally:
+        await engine.dispose()
+    return EXIT_OK, {"jobs_created": created, "pipeline_version": PIPELINE_VERSION}
+
+
+async def _instance_org(session: Any, instance_id: uuid.UUID) -> uuid.UUID | None:
+    from sqlalchemy import select
+
+    from app.models import ImagingInstance
+
+    org: uuid.UUID | None = (
+        await session.execute(
+            select(ImagingInstance.organization_id).where(ImagingInstance.id == instance_id)
+        )
+    ).scalar_one_or_none()
+    return org
+
+
+async def process_instance(
+    instance_id: uuid.UUID,
+    *,
+    settings: Settings | None = None,
+    storage: ObjectStorageProvider | None = None,
+) -> tuple[int, dict[str, Any]]:
+    from app.imaging.pipeline import ImagingPipeline
+    from app.services.imaging_processing import ImagingProcessingService
+    from app.worker import render_settings
+
+    settings = settings or get_settings()
+    _refuse_production(settings, "process-instance")
+    engine = create_engine(settings)
+    try:
+        sessions = create_sessionmaker(engine)
+        async with sessions() as session:
+            org = await _instance_org(session, instance_id)
+        if org is None:
+            return 1, {"status": "not_found", "instance_id": str(instance_id)}
+        service = ImagingProcessingService(
+            sessions,
+            storage or build_storage_provider(settings),
+            ImagingPipeline(render_settings(settings)),
+        )
+        outcome = await service.process_instance(org, instance_id, correlation_id="cli")
+    finally:
+        await engine.dispose()
+    return (EXIT_STORAGE if outcome.retryable else EXIT_OK), {
+        "instance_id": str(instance_id),
+        "status": outcome.status.value,
+        "error_code": outcome.error_code,
+        "retryable": outcome.retryable,
+        "derivatives_created": outcome.derivatives_created,
+        "derivative_ids": [str(d) for d in outcome.derivative_ids],
+    }
+
+
+async def show_derivatives(
+    instance_id: uuid.UUID, *, settings: Settings | None = None
+) -> tuple[int, dict[str, Any]]:
+    from sqlalchemy import select
+
+    from app.imaging.vocabulary import instance_processing_status
+    from app.models import ImagingDerivative, ImagingInstance
+
+    settings = settings or get_settings()
+    _refuse_production(settings, "show-derivatives")
+    engine = create_engine(settings)
+    try:
+        async with create_sessionmaker(engine)() as session:
+            instance = await session.get(ImagingInstance, instance_id)
+            rows = list(
+                (
+                    await session.scalars(
+                        select(ImagingDerivative)
+                        .where(ImagingDerivative.instance_id == instance_id)
+                        .order_by(
+                            ImagingDerivative.pipeline_version, ImagingDerivative.derivative_type
+                        )
+                    )
+                ).all()
+            )
+    finally:
+        await engine.dispose()
+    if instance is None:
+        return 1, {"status": "not_found", "instance_id": str(instance_id)}
+    metadata = instance.processing_metadata or {}
+    return EXIT_OK, {
+        "instance_id": str(instance.id),
+        "source_sha256": instance.sha256,
+        "processing_status": instance_processing_status(
+            instance.storage_status, instance.processing_status
+        ).value,
+        "classification": instance.processing_classification,
+        "error_code": instance.processing_error_code,
+        "pipeline_version": instance.processing_pipeline_version,
+        "frame_manifest": metadata.get("frame_manifest"),
+        "warnings": metadata.get("warnings"),
+        "derivatives": [
+            {
+                "id": str(d.id),
+                "type": d.derivative_type,
+                "mime_type": d.mime_type,
+                "width": d.width,
+                "height": d.height,
+                "frame_index": d.frame_index,
+                "size_bytes": d.size_bytes,
+                "derivative_sha256": d.derivative_sha256,
+                "source_sha256": d.source_sha256,
+                "pipeline": d.pipeline_name,
+                "pipeline_version": d.pipeline_version,
+                "renderer_version": d.renderer_version,
+                "storage_key": d.storage_key,
+                "created_at": d.created_at.isoformat(),
+            }
+            for d in rows
+        ],
+    }
+
+
+async def worker_status(*, settings: Settings | None = None) -> tuple[int, dict[str, Any]]:
+    from sqlalchemy import text
+
+    settings = settings or get_settings()
+    engine = create_engine(settings)
+    try:
+        async with engine.connect() as conn:
+            rows = (
+                await conn.execute(
+                    text(
+                        "SELECT worker_id, hostname, pipeline_version, status, jobs_processed, "
+                        "started_at, last_heartbeat_at, "
+                        "extract(epoch FROM now() - last_heartbeat_at) AS heartbeat_age_seconds "
+                        "FROM imaging_workers ORDER BY last_heartbeat_at DESC"
+                    )
+                )
+            ).all()
+    finally:
+        await engine.dispose()
+    return EXIT_OK, {
+        "workers": [
+            {**dict(r._mapping), "heartbeat_age_seconds": round(float(r.heartbeat_age_seconds), 1)}
+            for r in rows
+        ]
+    }
+
+
+async def create_dev_viewer_token(
+    organization_id: uuid.UUID, role: str, hours: float, *, settings: Settings | None = None
+) -> tuple[int, dict[str, Any]]:
+    import time
+
+    import jwt
+
+    from app.models import OrgMember
+
+    settings = settings or get_settings()
+    _refuse_production(settings, "create-dev-viewer-token")
+    if settings.admin_jwt_hs256_secret is None or not settings.admin_jwt_issuer:
+        raise SystemExit("ADMIN_JWT_ISSUER and ADMIN_JWT_HS256_SECRET are required (dev only).")
+    user_id = uuid.uuid4()
+    engine = create_engine(settings)
+    try:
+        async with create_sessionmaker(engine)() as session:
+            if await session.get(Organization, organization_id) is None:
+                session.add(Organization(id=organization_id, name=LOCAL_LAB_ORG_NAME))
+                await session.flush()
+            session.add(OrgMember(organization_id=organization_id, user_id=user_id, role=role))
+            await session.commit()
+    finally:
+        await engine.dispose()
+    now = int(time.time())
+    token = jwt.encode(
+        {
+            "sub": str(user_id),
+            "iss": settings.admin_jwt_issuer,
+            "aud": settings.admin_jwt_audience,
+            "iat": now,
+            "exp": now + int(hours * 3600),
+        },
+        settings.admin_jwt_hs256_secret.get_secret_value(),
+        algorithm="HS256",
+    )
+    return EXIT_OK, {
+        "organization_id": str(organization_id),
+        "user_id": str(user_id),
+        "role": role,
+        "expires_in_hours": hours,
+        "token": token,
+    }
 
 
 if __name__ == "__main__":

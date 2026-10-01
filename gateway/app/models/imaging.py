@@ -111,3 +111,59 @@ class ImagingInstance(Base):
     storage_status: Mapped[str | None] = mapped_column(Text)
     stored_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Imaging processing (migration 0006). NULL = not processed yet.
+    processing_status: Mapped[str | None] = mapped_column(Text)
+    processing_classification: Mapped[str | None] = mapped_column(Text)
+    processing_error_code: Mapped[str | None] = mapped_column(Text)
+    processing_pipeline_version: Mapped[int | None] = mapped_column(Integer)
+    processed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    processing_metadata: Mapped[dict[str, Any] | None] = mapped_column()
+
+
+class ImagingDerivative(Base):
+    """A versioned product of an immutable original (never replaces it)."""
+
+    __tablename__ = "imaging_derivatives"
+
+    id: Mapped[uuid.UUID] = mapped_column(primary_key=True, default=new_uuid)
+    organization_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("organizations.id", ondelete="CASCADE")
+    )
+    instance_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("imaging_instances.id", ondelete="CASCADE")
+    )
+    study_id: Mapped[uuid.UUID] = mapped_column()
+    series_id: Mapped[uuid.UUID] = mapped_column()
+    derivative_type: Mapped[str] = mapped_column(Text)
+    mime_type: Mapped[str] = mapped_column(Text)
+    storage_key: Mapped[str] = mapped_column(Text)
+    storage_provider: Mapped[str] = mapped_column(Text)
+    storage_bucket: Mapped[str | None] = mapped_column(Text)
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    frame_index: Mapped[int | None] = mapped_column(Integer)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    source_sha256: Mapped[str] = mapped_column(Text)
+    derivative_sha256: Mapped[str] = mapped_column(Text)
+    pipeline_name: Mapped[str] = mapped_column(Text)
+    pipeline_version: Mapped[int] = mapped_column(Integer)
+    renderer_version: Mapped[int] = mapped_column(Integer)
+    rendering_params: Mapped[dict[str, Any] | None] = mapped_column(server_default="{}")
+    status: Mapped[str] = mapped_column(Text, server_default="READY")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+
+
+class ImagingWorker(Base):
+    """Heartbeat registry of imaging workers (health without an HTTP server)."""
+
+    __tablename__ = "imaging_workers"
+
+    worker_id: Mapped[str] = mapped_column(Text, primary_key=True)
+    hostname: Mapped[str | None] = mapped_column(Text)
+    pipeline_version: Mapped[int | None] = mapped_column(Integer)
+    started_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), server_default=func.now())
+    last_heartbeat_at: Mapped[datetime] = mapped_column(
+        DateTime(timezone=True), server_default=func.now()
+    )
+    jobs_processed: Mapped[int] = mapped_column(Integer, server_default="0")
+    status: Mapped[str] = mapped_column(Text, server_default="running")

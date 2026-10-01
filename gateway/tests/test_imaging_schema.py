@@ -63,7 +63,15 @@ async def test_gateway_role_cannot_delete_imaging_rows(seed: Seeder) -> None:
         assert (table, "SELECT") in privileges and (table, "INSERT") in privileges
         assert (table, "DELETE") not in privileges and (table, "TRUNCATE") not in privileges
     policies = await seed.fetch(
-        "SELECT count(*) AS n FROM pg_policies WHERE tablename LIKE 'imaging_%' "
-        "AND 'ocular_gateway' = ANY(roles)"
+        "SELECT tablename, cmd FROM pg_policies WHERE 'ocular_gateway' = ANY(roles) "
+        "AND tablename IN ('imaging_studies', 'imaging_series', 'imaging_instances', "
+        "'imaging_derivatives', 'imaging_workers')"
     )
-    assert policies[0]["n"] == 9
+    by_table: dict[str, set[str]] = {}
+    for row in policies:
+        by_table.setdefault(row["tablename"], set()).add(row["cmd"])
+    for table in ("imaging_studies", "imaging_series", "imaging_instances"):  # migration 0005
+        assert by_table[table] == {"SELECT", "INSERT", "UPDATE"}, table
+    # migration 0006: the HTTP gateway only reads derivatives and worker heartbeats
+    assert by_table["imaging_derivatives"] == {"SELECT"}
+    assert by_table["imaging_workers"] == {"SELECT"}

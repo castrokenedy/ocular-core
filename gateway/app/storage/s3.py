@@ -94,6 +94,7 @@ class S3StorageProvider:
         read_timeout_seconds: float = 60.0,
         max_attempts: int = 3,
         client: S3Client | None = None,
+        presign_endpoint_url: str | None = None,
     ) -> None:
         if not bucket:
             raise ValueError("S3 bucket is required.")
@@ -117,6 +118,22 @@ class S3StorageProvider:
                 response_checksum_validation="when_required",
             ),
         )
+
+        # Presigned URLs embed the host they were signed for: inside Docker the API talks
+        # to http://minio:9000 while browsers need the published address.
+        self._presign_client: S3Client = self._client
+        if presign_endpoint_url:
+            self._presign_client = boto3.session.Session().client(
+                "s3",
+                region_name=region,
+                endpoint_url=presign_endpoint_url,
+                aws_access_key_id=access_key_id,
+                aws_secret_access_key=secret_access_key,
+                config=Config(
+                    signature_version="s3v4",
+                    s3={"addressing_style": "path" if force_path_style else "auto"},
+                ),
+            )
 
     @property
     def name(self) -> str:
@@ -252,6 +269,31 @@ class S3StorageProvider:
             raise self._server_error(exc) from None
         return result
 
+    async def download_to(self, key: str, destination: Path) -> bool:
+        validate_object_key(key)
+
+        def _download() -> bool:
+            try:
+                response = self._client.get_object(Bucket=self._bucket, Key=key)
+            except ClientError as exc:
+                if _code(exc) in _NOT_FOUND:
+                    return False
+                raise
+            body = response["Body"]
+            try:
+                with destination.open("wb") as handle:
+                    for chunk in body.iter_chunks(CHUNK_SIZE):
+                        handle.write(chunk)
+            finally:
+                body.close()
+            return True
+
+        try:
+            found: bool = await self._call(_download)
+        except ClientError as exc:
+            raise self._server_error(exc) from None
+        return found
+
     async def delete(self, key: str) -> None:
         validate_object_key(key)
         try:
@@ -264,7 +306,7 @@ class S3StorageProvider:
     ) -> TransferTarget:
         validate_object_key(key)
         url = await self._call(
-            self._client.generate_presigned_url,
+            self._presign_client.generate_presigned_url,
             ClientMethod="put_object",
             Params={"Bucket": self._bucket, "Key": key, "ContentType": content_type},
             ExpiresIn=expires_in_seconds,
@@ -280,7 +322,7 @@ class S3StorageProvider:
     async def create_download_target(self, key: str, *, expires_in_seconds: int) -> TransferTarget:
         validate_object_key(key)
         url = await self._call(
-            self._client.generate_presigned_url,
+            self._presign_client.generate_presigned_url,
             ClientMethod="get_object",
             Params={"Bucket": self._bucket, "Key": key},
             ExpiresIn=expires_in_seconds,

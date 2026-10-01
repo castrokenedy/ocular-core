@@ -11,7 +11,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from app import __version__
 from app.api.errors import register_exception_handlers
 from app.api.middleware import RequestContextMiddleware
-from app.api.routes import admin, connectors, health, imaging, ingestion
+from app.api.routes import admin, connectors, dicom_upload, health, imaging, ingestion, viewer
 from app.core.admin_auth import build_admin_verifier
 from app.core.config import Settings, get_settings
 from app.core.database import create_engine, create_sessionmaker
@@ -72,8 +72,10 @@ def create_app(settings: Settings | None = None) -> FastAPI:
     app.include_router(health.router)
     app.include_router(connectors.router)
     app.include_router(ingestion.router)
+    app.include_router(dicom_upload.router)
     app.include_router(admin.router)
     app.include_router(imaging.router)
+    app.include_router(viewer.router)
 
     # Middleware order: the last added is the outermost.
     if settings.cors_allow_origins:
@@ -86,7 +88,11 @@ def create_app(settings: Settings | None = None) -> FastAPI:
             expose_headers=["X-Request-ID", "X-Correlation-ID"],
             max_age=600,
         )
-    app.add_middleware(RequestContextMiddleware, max_body_bytes=settings.max_json_body_bytes)
+    app.add_middleware(
+        RequestContextMiddleware,
+        max_body_bytes=settings.max_json_body_bytes,
+        body_limits=((dicom_upload.UPLOAD_PATH, settings.max_dicom_upload_bytes),),
+    )
 
     setup_telemetry(app, settings)
     return app

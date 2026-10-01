@@ -1,0 +1,58 @@
+[build-system]
+requires = ["setuptools>=69", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "ocular-connector"
+version = "0.1.0"
+description = "OCULAR Connector — on-premises DICOM receiver (C-ECHO/C-STORE SCP) with a durable offline spool and outbound sync to the Ocular Gateway."
+readme = "README.md"
+requires-python = ">=3.12"
+dependencies = [
+    "pydicom>=3.0,<4.0",
+    "pynetdicom>=3.0,<4.0",
+    "httpx>=0.27,<1.0",
+    "pydantic>=2.7,<3.0",
+    "pydantic-settings>=2.3,<3.0",
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest>=8.2",
+    "ruff>=0.6",
+    "mypy>=1.11",
+]
+
+[project.scripts]
+ocular-connector = "ocular_connector.cli:main"
+
+[tool.setuptools.packages.find]
+include = ["ocular_connector*"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = "-ra"
+markers = [
+    "e2e: needs the Gateway package + PostgreSQL + MinIO (skipped when unavailable)",
+    "lab: drives the docker compose Local Lab (opt-in: OCULAR_LAB_E2E=1)",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "B", "UP", "S", "ASYNC", "RUF", "SIM", "PTH", "TID"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101", "S105", "S106", "S311", "S603", "S607", "S608"]
+
+[tool.mypy]
+python_version = "3.12"
+strict = true
+plugins = ["pydantic.mypy"]
+files = ["ocular_connector"]
+
+[[tool.mypy.overrides]]
+module = ["pynetdicom.*"]
+ignore_missing_imports = true

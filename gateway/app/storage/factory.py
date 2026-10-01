@@ -31,6 +31,7 @@ def build_storage_provider(settings: Settings) -> ObjectStorageProvider:
             sse_kms_key_id=settings.s3_sse_kms_key_id,
             connect_timeout_seconds=settings.s3_connect_timeout_seconds,
             read_timeout_seconds=settings.s3_read_timeout_seconds,
+            presign_endpoint_url=settings.s3_presign_endpoint_url,
         )
     return LocalFilesystemStorageProvider(
         Path(settings.storage_local_root), environment=settings.environment.value
