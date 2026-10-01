@@ -41,9 +41,13 @@ ENV = {**os.environ, **PORTS, "MSYS_NO_PATHCONV": "1"}
 
 
 def compose(*args: str, check: bool = True, timeout: int = 900) -> str:
+    # Docker writes UTF-8 on every platform; without an explicit encoding Windows decodes with
+    # the ANSI code page (cp1252) and the reader thread dies on bytes such as 0x81, dropping
+    # the output. Undecodable bytes become U+FFFD; the exit code and JSON parsing stay strict.
     result = subprocess.run(
         ["docker", "compose", "-p", PROJECT, *args],
-        cwd=COMPOSE_DIR, env=ENV, capture_output=True, text=True, timeout=timeout,
+        cwd=COMPOSE_DIR, env=ENV, capture_output=True, text=True,
+        encoding="utf-8", errors="replace", timeout=timeout,
     )  # fmt: skip
     if check and result.returncode != 0:
         raise AssertionError(f"docker compose {' '.join(args)} failed:\n{result.stderr[-2000:]}")
