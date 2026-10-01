@@ -86,7 +86,8 @@ services:
       LOG_FORMAT: json
       LOG_LEVEL: INFO
       EXPOSE_DOCS: "true"
-      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:3000,http://localhost:5173}
+      # Explicit allowlist (never "*"): the Readdy dev server runs on :3000 (vite.config.ts).
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-http://localhost:3000,http://127.0.0.1:3000,http://localhost:5173}
       STORAGE_PROVIDER: s3
       STORAGE_VERIFY_READBACK: "true"
       S3_ENDPOINT_URL: http://minio:9000
@@ -96,8 +97,11 @@ services:
       S3_PRESIGN_ENDPOINT_URL: http://127.0.0.1:${MINIO_API_HOST_PORT:-59000}
       # DEV ONLY user JWTs for the Admin/Viewer API (python -m app.cli create-dev-viewer-token).
       # Production uses the identity provider's JWKS (ADMIN_JWT_JWKS_URL), never this secret.
+      # Supabase sign-in (docs/LOCAL_VIEWER_E2E.md): set ADMIN_JWT_ISSUER/ADMIN_JWT_JWKS_URL/
+      # ADMIN_JWT_ALGORITHMS and ADMIN_JWT_HS256_SECRET= (empty, no ":-") to drop the dev secret.
       ADMIN_JWT_ISSUER: ${ADMIN_JWT_ISSUER:-http://local-lab.ocular/auth}
-      ADMIN_JWT_HS256_SECRET: ${ADMIN_JWT_HS256_SECRET:-ocular_local_lab_only_hs256_secret_not_for_prod}
+      ADMIN_JWT_JWKS_URL: ${ADMIN_JWT_JWKS_URL:-}
+      ADMIN_JWT_HS256_SECRET: ${ADMIN_JWT_HS256_SECRET-ocular_local_lab_only_hs256_secret_not_for_prod}
       ADMIN_JWT_ALGORITHMS: ${ADMIN_JWT_ALGORITHMS:-HS256}
     depends_on:
       postgres:

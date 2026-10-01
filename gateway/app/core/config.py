@@ -126,7 +126,15 @@ class Settings(BaseSettings):
     viewer_page_size_max: int = 200
     # org_members.role values allowed to use the Viewer API (confirm against real data).
     viewer_allowed_roles: Annotated[list[str], NoDecode] = Field(
-        default_factory=lambda: ["owner", "admin", "member", "clinician", "doctor", "technician"]
+        default_factory=lambda: [
+            "owner",
+            "admin",
+            "member",
+            "physician",
+            "clinician",
+            "doctor",
+            "technician",
+        ]
     )
 
     # --- DICOM upload from connectors (POST /api/v1/ingestion/dicom-instances) ---

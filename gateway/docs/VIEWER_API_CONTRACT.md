@@ -1,4 +1,4 @@
-# OCULAR — Viewer API Contract (v1, Sprint 04E-A)
+# OCULAR — Viewer API Contract (v1.1, Sprint 04E-C)
 
 Contrato para o frontend (Readdy): Patient Imaging Workspace, Longitudinal Timeline, Study/Series
 Browser, Viewer Shell e Compare. Implementação: `gateway/app/api/routes/viewer.py`. O OpenAPI
@@ -7,6 +7,17 @@ fictícios.
 
 > Os derivatives (thumbnail/preview) são **para visualização**. Eles não substituem o DICOM
 > original para interpretação diagnóstica.
+
+**v1.1 (04E-C) — mudanças em relação à v1 (04E-A)**, conferidas contra a implementação
+(`app/schemas/viewer.py`) e travadas por teste de contrato (`tests/test_viewer_api.py`):
+
+1. `physician` passa a ser role permitida (§1).
+2. Envelope de `GET /instances/{id}/derivatives` explicitado: objeto
+   `{"instance_id", "items"}`, não array e sem paginação (§4).
+3. `DerivativeSummary` **não tem** `instance_id`: o id da instância está no envelope (§4).
+4. `Laterality` sempre presente, nunca `null`: `OD | OS | OU | UNKNOWN` (§3).
+5. Ciclo de vida `PROCESSING → READY` e revalidação recomendada (§4a).
+6. Exemplo de URL assinada corrigido para o formato real da chave (§4).
 
 ## 1. Autenticação e tenant
 
@@ -17,8 +28,11 @@ X-Organization-ID: <uuid>      # somente quando o usuário pertence a várias or
 
 - O mesmo verificador da Admin API: assinatura (JWKS RS256/ES256), `exp`, `iss`, `aud`.
 - A organização vem **apenas** de `org_members` (`user_id = sub`).
-- Role precisa estar em `VIEWER_ALLOWED_ROLES`. Padrão: `owner, admin, member, clinician,
-  doctor, technician`. Confirmar contra os valores reais de `org_members.role`.
+- Role precisa estar em `VIEWER_ALLOWED_ROLES` (comparação exata, sem alias). Valor efetivo
+  no código (`Settings.viewer_allowed_roles`) e no Local Lab:
+  `owner, admin, member, physician, clinician, doctor, technician`. `physician` é o valor real
+  de `org_members.role` para médicos. Qualquer outro valor → 403 `FORBIDDEN`. Configurável por
+  ambiente (`VIEWER_ALLOWED_ROLES`, lista separada por vírgulas).
 - Recurso de outra organização responde **404 `NOT_FOUND`**, idêntico ao de um recurso
   inexistente.
 - Sem token → 401 `UNAUTHENTICATED`. Sem membership ou role não permitida → 403 `FORBIDDEN`.
@@ -59,7 +73,7 @@ administrativo). O Viewer deve usar os endpoints acima.
 | --- | --- |
 | `ProcessingStatus` | `RECEIVED` (original ainda não confirmado no storage) · `STORED` (armazenado, não processado) · `PROCESSING` · `READY` · `WARNING` (derivatives existem com ressalva técnica) · `FAILED` · `UNSUPPORTED` (não renderizável pela v1; o original continua disponível) |
 | `ClinicalModality` | `OCT` · `FUNDUS` · `VISUAL_FIELD` · `TOPOGRAPHY` · `TOMOGRAPHY` · `ANGIOGRAPHY` · `BIOMETRY` · `DOCUMENT` · `UNKNOWN` |
-| `Laterality` | `OD` · `OS` · `OU` · `UNKNOWN` |
+| `Laterality` | `OD` · `OS` · `OU` · `UNKNOWN` — sempre presente, nunca `null`; `UNKNOWN` = não informado ou valor DICOM fora de R/L/B (não inferir) |
 | `DerivativeType` | `THUMBNAIL` · `PREVIEW` (gerados) · `VIEWER` · `FRAME` · `MANIFEST` (reservados) |
 | `classification` | `RENDERABLE_2D` · `MULTIFRAME` · `DOCUMENT` · `UNSUPPORTED` |
 
@@ -183,7 +197,34 @@ estação, dimensões) e:
 
 ### Derivatives
 
-`DerivativeSummary`:
+`GET /api/v1/imaging/instances/{instance_id}/derivatives` → `DerivativeList` (objeto, **não**
+array; **sem** `next_cursor`/`limit`, a lista é completa):
+
+```json
+{
+  "instance_id": "c4d5e6f7-0000-4000-8000-000000000003",
+  "items": [ <DerivativeSummary>, ... ]
+}
+```
+
+`InstanceDetail.derivatives` traz a mesma lista (array de `DerivativeSummary`).
+
+`DerivativeSummary` — todos os campos sempre presentes; **não há `instance_id`** no item
+(use o `instance_id` do envelope ou o `id` da instância consultada):
+
+| Campo | Tipo |
+| --- | --- |
+| `id` | uuid (string) |
+| `derivative_type` | `THUMBNAIL` \| `PREVIEW` |
+| `mime_type` | string (`image/webp`) |
+| `width`, `height` | int \| null |
+| `frame_index` | int \| null (`null` em imagens de 1 frame) |
+| `size_bytes` | int \| null |
+| `derivative_sha256`, `source_sha256` | string (hex) |
+| `pipeline_name` | string |
+| `pipeline_version`, `renderer_version` | int |
+| `is_current` | bool |
+| `created_at` | datetime ISO 8601 (UTC) |
 
 ```json
 {
@@ -207,7 +248,7 @@ estação, dimensões) e:
 ```json
 {
   "derivative_id": "7b2e4f10-…", "derivative_type": "PREVIEW",
-  "url": "http://127.0.0.1:59000/ocular-dicom-originals-dev/organizations/…/preview-f64.webp?X-Amz-Algorithm=…&X-Amz-Signature=…",
+  "url": "http://127.0.0.1:59000/ocular-dicom-originals-dev/organizations/…/instances/…/derivatives/ocular-imaging-p1-r1/76c6e4fd…/preview.webp?X-Amz-Algorithm=…&X-Amz-Signature=…",
   "method": "GET", "expires_at": "2026-10-01T00:24:29Z",
   "mime_type": "image/webp", "width": 512, "height": 496, "frame_index": 64,
   "derivative_sha256": "76c6e4fd…"
@@ -220,6 +261,24 @@ estação, dimensões) e:
 - **Não persistir nem logar a URL.** Pedir uma nova quando `expires_at` passar.
 - Só há acesso a **derivatives**. O DICOM original não é exposto por esta API (WADO/DICOMweb
   ficam para depois).
+
+## 4a. Ciclo de vida e revalidação
+
+`processing_status` de uma instância: `RECEIVED → STORED → PROCESSING → READY` (ou `WARNING`,
+`FAILED`, `UNSUPPORTED`). Estados terminais: `READY`, `WARNING`, `FAILED`, `UNSUPPORTED`.
+
+- No primeiro processamento, enquanto não terminal, `thumbnail_derivative_id`/
+  `preview_derivative_id` são `null` e `derivatives` é `[]`. Em `READY` e `WARNING` os dois ids
+  estão preenchidos; em `FAILED`/`UNSUPPORTED` ficam `null`. Os ids vêm dos derivatives
+  existentes: num reprocessamento por nova versão de pipeline, os anteriores continuam válidos
+  até os novos existirem.
+- **Revalidação recomendada:** com algum item não terminal (instância, série, estudo ou célula
+  da timeline com status agregado `PROCESSING`), refazer o GET do recurso a cada ~5 s, com
+  backoff até ~30 s, e parar quando ficar terminal. Não fazer cache de respostas
+  (`Cache-Control: no-store`).
+- A URL assinada expira em `expires_at` (5 min): pedir um novo `/access` antes de exibir ou
+  ao receber 403 do storage. Cachear só pelo `derivative_id`.
+- `FAILED`/`UNSUPPORTED` são terminais: não repetir o polling; o original continua guardado.
 
 ## 5. Erros
 
@@ -250,6 +309,8 @@ Toda resposta traz `X-Request-ID`, `X-Correlation-ID` e `Cache-Control: no-store
 | Status | exibir `PROCESSING` (re-polling), `WARNING`, `FAILED`, `UNSUPPORTED` (com "original disponível; visualização não suportada"); não tratar `UNSUPPORTED` como erro do exame |
 | Multiframe | mostrar "frame representativo técnico (n/N)" a partir de `frame_manifest`; não afirmar que representa o exame |
 | OD/OS | usar `laterality`/`lateralities`; `UNKNOWN` sem inferência |
+| Derivatives | `/instances/{id}/derivatives` é `{instance_id, items}`; o item não tem `instance_id` |
+| RBAC | `physician` é aceito; 403 = sem membership ou role fora da lista |
 | Tipos | `ImageDerivative` do frontend (`image_derivatives`) ≠ `imaging_derivatives` da API: mapear `derivative_type` maiúsculo; novos campos de proveniência (`source_sha256`, `pipeline_version`…) |
 | Aviso | rotular as imagens como "visualização — não diagnóstico" onde o produto exigir |
 | Multi-organização | enviar `X-Organization-ID` quando o usuário tiver mais de uma organização |

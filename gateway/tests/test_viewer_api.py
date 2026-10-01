@@ -19,6 +19,7 @@ from sqlalchemy.ext.asyncio import AsyncEngine, async_sessionmaker, create_async
 from app.core.admin_auth import JwtAdminTokenVerifier
 from app.dicom.synthetic import SyntheticUids, write_test_dicom
 from app.main import create_app
+from app.schemas.viewer import DerivativeAccess, DerivativeList, DerivativeSummary
 from app.services.dicom_ingestion import DicomIngestionService, IngestionOutcome
 from app.services.imaging_processing import ImagingProcessingService
 from app.storage.s3 import S3StorageProvider
@@ -247,6 +248,77 @@ async def test_authentication_and_roles(viewer_client: httpx.AsyncClient, seed: 
     guest = await member(seed, role="billing")
     r = await viewer_client.get(f"{API}/studies/{uuid.uuid4()}", headers=bearer(guest["token"]))
     assert_error(r, 403, "FORBIDDEN")
+
+
+async def test_physician_role_reads_only_its_organization(
+    viewer_client: httpx.AsyncClient, lab: Lab, seed: Seeder
+) -> None:
+    physician, other = await member(seed, role="physician"), await member(seed, role="physician")
+    outcome = await lab.exam(physician["org"])
+    study = await get(viewer_client, physician, f"/studies/{outcome.study_id}")
+    assert study["id"] == str(outcome.study_id)
+    r = await viewer_client.get(f"{API}/studies/{outcome.study_id}", headers=bearer(other["token"]))
+    assert_error(r, 404, "NOT_FOUND")
+
+
+# Frozen wire contract (docs/VIEWER_API_CONTRACT.md §4): changing it breaks the frontend.
+DERIVATIVE_LIST_KEYS = {"instance_id", "items"}
+DERIVATIVE_SUMMARY_KEYS = {
+    "id",
+    "derivative_type",
+    "mime_type",
+    "width",
+    "height",
+    "frame_index",
+    "size_bytes",
+    "derivative_sha256",
+    "source_sha256",
+    "pipeline_name",
+    "pipeline_version",
+    "renderer_version",
+    "is_current",
+    "created_at",
+}
+DERIVATIVE_ACCESS_KEYS = {
+    "derivative_id",
+    "derivative_type",
+    "url",
+    "method",
+    "expires_at",
+    "mime_type",
+    "width",
+    "height",
+    "frame_index",
+    "derivative_sha256",
+}
+
+
+def test_derivative_schemas_match_the_contract() -> None:
+    assert set(DerivativeList.model_fields) == DERIVATIVE_LIST_KEYS
+    assert set(DerivativeSummary.model_fields) == DERIVATIVE_SUMMARY_KEYS
+    assert set(DerivativeAccess.model_fields) == DERIVATIVE_ACCESS_KEYS
+    required = {name for name, f in DerivativeList.model_fields.items() if f.is_required()}
+    assert required == DERIVATIVE_LIST_KEYS
+
+
+async def test_derivatives_endpoint_contract(
+    viewer_client: httpx.AsyncClient, lab: Lab, seed: Seeder
+) -> None:
+    who = await member(seed, role="physician")
+    outcome = await lab.exam(who["org"])
+    body = await get(viewer_client, who, f"/instances/{outcome.instance_id}/derivatives")
+    # An object envelope, not a bare array, and not paginated (no next_cursor/limit).
+    assert isinstance(body, dict) and set(body) == DERIVATIVE_LIST_KEYS
+    assert body["instance_id"] == str(outcome.instance_id)
+    assert isinstance(body["items"], list) and len(body["items"]) == 2
+    for item in body["items"]:
+        assert set(item) == DERIVATIVE_SUMMARY_KEYS  # no per-item instance_id
+        assert item["derivative_type"] in {"THUMBNAIL", "PREVIEW"}
+    detail = await get(viewer_client, who, f"/instances/{outcome.instance_id}")
+    assert {d["id"] for d in detail["derivatives"]} == {d["id"] for d in body["items"]}
+    assert detail["laterality"] in {"OD", "OS", "OU", "UNKNOWN"}
+    access = await get(viewer_client, who, f"/derivatives/{body['items'][0]['id']}/access")
+    assert set(access) == DERIVATIVE_ACCESS_KEYS
 
 
 async def test_signed_url_is_never_logged(

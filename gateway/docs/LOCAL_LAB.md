@@ -105,6 +105,10 @@ curl -H "Authorization: Bearer $TOKEN" http://127.0.0.1:8000/api/v1/imaging/deri
 O `create-dev-viewer-token` usa o segredo HS256 **de desenvolvimento** do compose
 (`ADMIN_JWT_HS256_SECRET`); em produção vale o JWKS do provedor de identidade.
 
+Smoke test do backend inteiro (C-STORE → Viewer API → URL assinada):
+`python scripts/local_lab_smoke.py`. E2E visual com o frontend:
+[LOCAL_VIEWER_E2E.md](LOCAL_VIEWER_E2E.md).
+
 ## 3. Verificar o objeto no MinIO
 
 ```bash
