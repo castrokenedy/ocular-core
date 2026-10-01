@@ -17,6 +17,13 @@ interface ou estrutura.
 > Connector ↓ Python/FastAPI Gateway ↓ Object Storage ↓ Queue ↓ Imaging Core ↓ CPU/GPU Workers
 > ```
 
+## Como o Gateway Python externo se conecta (importante)
+
+**Não existe `DATABASE_URL`** disponível no Readdy Backend — ele é gerenciado e não expõe
+conexão Postgres direta. O serviço externo **não** abre conexão TCP com o banco. O caminho
+suportado é **HTTPS contra as Backend Functions** (`gateway-connector-api` / `gateway-admin`),
+que são a porta de entrada server-side. Detalhes e headers em `GATEWAY_API_CONTRACT.md §11`.
+
 ## Endpoints implementados (adapter ativo)
 
 Ambos deployados como Backend Functions:

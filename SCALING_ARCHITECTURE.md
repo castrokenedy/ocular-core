@@ -41,7 +41,91 @@ Já preparado nesta fundação:
 - **Observabilidade** por eventos (`event_log` append-only) + `audit_logs` de operações críticas.
 - **Credenciais** de conector com token exibido uma única vez e armazenado apenas como hash; revogação imediata.
 
-## Estado alvo (TARGET)
+---
+
+## Três estágios de evolução arquitetural
+
+> ⚠️ **O adapter HTTPS (Readdy Backend Functions) é uma arquitetura TRANSITÓRIA — NÃO é
+> a arquitetura definitiva do Ocular Gateway.** Ele existe apenas para manter o produto
+> funcional enquanto o Ocular Gateway Python/FastAPI é desenvolvido externamente.
+> O Readdy **não** deve ser tratado como dependência obrigatória da arquitetura de produção.
+
+### ESTÁGIO 1 — ATUAL (protótipo funcional)
+
+```
+Ocular Web
+   │
+   ▼
+Readdy Backend Functions   ← adapter HTTPS (TRANSITÓRIO)
+   │
+   ▼
+Readdy Managed Database
+```
+
+- Todo o produto roda sobre React + Readdy Backend.
+- O **Ocular Gateway Python pode interoperar com o ambiente atual através dos contratos
+  HTTPS** (`GATEWAY_API_CONTRACT.md`) sempre que necessário — o contrato é a única fronteira.
+- Limitação estrutural reconhecida: o Readdy Backend é gerenciado e **não expõe `DATABASE_URL`**
+  nem conexão Postgres direta; integração externa se dá por HTTPS, não por TCP.
+
+### ESTÁGIO 2 — DESENVOLVIMENTO / MIGRAÇÃO (coexistência)
+
+```
+Ocular Web
+   │
+   ▼
+combinação temporária: Readdy Backend Functions  +  APIs Python
+
+Ocular Gateway Python (externo)
+   │
+   ├── PostgreSQL próprio
+   ├── Object Storage próprio
+   └── Workers próprios
+```
+
+- Coexistência intencional: o frontend continua funcionando contra o adapter enquanto
+  o Gateway Python assume **por domínio**, um de cada vez.
+- **Migração gradual por domínio — nunca big-bang.** O contrato HTTP atual permanece como
+  **fronteira de compatibilidade**: trocar a implementação de um domínio não exige alterar
+  o frontend nem os conectores.
+- Ao final do Estágio 2, cada domínio migrado aponta para o serviço Python correspondente;
+  os não migrados seguem no adapter.
+
+### ESTÁGIO 3 — ARQUITETURA DE PRODUÇÃO (alvo definitivo)
+
+```
+Ocular Web
+   │
+   ▼
+Load Balancer / APIs OCULAR
+   │
+   ▼
+Ocular APIs / Gateway (stateless)
+   │
+   ├── RDS PostgreSQL Multi-AZ
+   ├── S3 (object storage)
+   ├── SQS
+   ├── EventBridge
+   ├── Redis (quando necessário)
+   ├── CPU Workers
+   ├── GPU Workers
+   ├── RetiSync
+   └── Ocular AI
+```
+
+- O Gateway Python/FastAPI é a autoridade de ingestão e autenticação M2M.
+- Escala horizontal atrás de Load Balancer; estado crítico só em persistência (nunca em memória).
+- **Readdy não faz parte deste estágio** — foi referência de Estágio 1, não dependência de produção.
+
+### Fronteira de compatibilidade (durante toda a migração)
+
+O contrato HTTP descrito em `GATEWAY_API_CONTRACT.md` (rotas, verbos, headers, payloads,
+códigos de erro, `request_id`/`correlation_id`) é a **fronteira estável** entre os estágios.
+Ele permite que cada domínio troque de implementação (Readdy → Python) sem tocar no frontend.
+
+---
+
+## Estado alvo (TARGET) — detalhamento do Estágio 3
 
 ```
 CloudFront / WAF
@@ -62,16 +146,16 @@ S3 (object storage)        CPU Workers · GPU Workers
 Observability            Ocular AI · RetiSync
 ```
 
-### Mapeamento CURRENT → TARGET
+### Mapeamento Estágio 1 → Estágio 3
 
-| Hoje (Readdy Backend)          | Amanhã (AWS)                          |
-| ------------------------------ | ------------------------------------- |
-| Postgres gerenciado            | RDS PostgreSQL Multi-AZ               |
-| Storage privado (URL assinada) | S3 + CloudFront (signed URLs)         |
-| `processing_jobs` (tabela)     | SQS / EventBridge + workers (CPU/GPU) |
-| `event_log`                    | Event bus + observabilidade           |
-| Edge Functions                 | Stateless APIs atrás do Load Balancer |
-| RLS por organização            | RLS + autenticação de serviço no LB   |
+| Hoje — Estágio 1 (Readdy Backend) | Amanhã — Estágio 3 (AWS)              |
+| --------------------------------- | ------------------------------------- |
+| Postgres gerenciado               | RDS PostgreSQL Multi-AZ               |
+| Storage privado (URL assinada)    | S3 + CloudFront (signed URLs)         |
+| `processing_jobs` (tabela)        | SQS / EventBridge + workers (CPU/GPU) |
+| `event_log`                       | Event bus + observabilidade           |
+| Backend Functions (adapter HTTPS) | Stateless APIs atrás do Load Balancer |
+| RLS por organização               | RLS + autenticação de serviço no LB   |
 
 O domínio (Clinical Core / Imaging Core) **não muda** — apenas a infraestrutura ao redor.
 É exatamente por isso que a fundação foi desenhada com idempotência, eventos e jobs

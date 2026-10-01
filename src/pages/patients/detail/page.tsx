@@ -127,12 +127,18 @@ export default function PatientWorkspace() {
           >
             <i className="ri-user-shared-line mr-1" /> Solicitar Segunda Opinião
           </Link>
+          <Link
+            to={`/patients/${patient.id}/imaging`}
+            className="whitespace-nowrap rounded-md bg-primary-500 px-3 py-1.5 text-xs font-semibold text-background-50 hover:bg-primary-600"
+          >
+            <i className="ri-focus-3-line mr-1" /> Imaging Workspace
+          </Link>
           {examsState.data && examsState.data.length > 0 && (
             <Link
               to={`/viewer?patientId=${patient.id}`}
-              className="whitespace-nowrap rounded-md bg-primary-500 px-3 py-1.5 text-xs font-semibold text-background-50 hover:bg-primary-600"
+              className="whitespace-nowrap rounded-md border border-background-200 px-3 py-1.5 text-xs font-medium text-foreground-700 hover:bg-background-100"
             >
-              <i className="ri-focus-3-line mr-1" /> Abrir Visualizador
+              <i className="ri-image-2-line mr-1" /> Abrir Visualizador
             </Link>
           )}
         </div>

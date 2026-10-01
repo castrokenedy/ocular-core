@@ -28,6 +28,7 @@ import Organizations from "@/pages/organizations/page";
 import Settings from "@/pages/settings/page";
 import Integrations from "@/pages/integrations/page";
 import ClinicalViewer from "@/pages/viewer/page";
+import ImagingWorkspace from "@/pages/imaging-workspace/page";
 import PortalLogin from "@/pages/portal/login/page";
 import PortalHome from "@/pages/portal/home/page";
 import PortalExams from "@/pages/portal/exams/page";
@@ -49,6 +50,7 @@ const routes: RouteObject[] = [
       { path: "/dashboard", element: <Dashboard /> },
       { path: "/patients", element: <Patients /> },
       { path: "/patients/:id", element: <PatientWorkspace /> },
+      { path: "/patients/:id/imaging", element: <ImagingWorkspace /> },
       { path: "/work-queue", element: <WorkQueue /> },
       { path: "/images", element: <Images /> },
       { path: "/reports", element: <Reports /> },

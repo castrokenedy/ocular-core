@@ -14,6 +14,7 @@ OCULAR is an enterprise-grade B2B SaaS platform for modern ophthalmology clinics
 - `/dashboard` — Dashboard (clinical operational overview)
 - `/patients` — Patients list (search, filters, table)
 - `/patients/:id` — Patient Clinical Workspace (header, clinical summary, timeline, exams, images)
+- `/patients/:id/imaging` — Clinical Imaging Workspace (Viewer UX Foundation: workspaces, timeline longitudinal, Study→Series→Instances, Viewer shell, Compare, RetiSync placeholders)
 - `/work-queue` — Operational work queue
 - `/images` — Image gallery
 - `/reports` — Reports / laudos module
@@ -275,3 +276,118 @@ preparando a migração para o Ocular Gateway Python/FastAPI externo — sem rec
 ### 10.6 Limitações restantes (não concluídas — não marcar como pronto)
 - Python/FastAPI Gateway não implementado nesta sprint (externo).
 - Rate limiting, storage abstraction/presigned upload, workers reais (SQS/EventBridge + CPU/GPU) e CORS com allowlist de produção pendentes.
+
+## 11. SPRINT 05 — VIEWER UX FOUNDATION (Clinical Imaging Workspace)
+
+Objetivo: fundação de frontend do **OCULAR Clinical Imaging Workspace** — experiência clínica
+centrada em Paciente → Histórico longitudinal → Modalidades → Estudos → Séries → Imagens →
+Viewer → Compare. Sprint **exclusivamente de frontend**; não implementa DICOM, IA, RetiSync real,
+registration, OpenCV nem novas Backend Functions. Não alterou Gateway Adapter, Clinical Core,
+Imaging Core, Patient Matching, Work Queue, Connector UI, Admin, auth ou tenant isolation.
+
+### 11.1 Nova rota
+- `/patients/:id/imaging` — Imaging Workspace. Entrada pelo botão **Imaging Workspace** no Patient Workspace.
+
+### 11.2 Estrutura
+- Header compacto (nome, prontuário, nascimento/idade, sexo, unidade, contadores).
+- LEFT: Clinical Workspaces (General/Retina/Glaucoma/Cornea/Anterior/Documents) — somente o que existe é `ready`; o resto é "Coming soon".
+- CENTRAL: Study → Series → Instances browser + Viewer Shell (layout 1×1…3×1) ou Compare Workspace.
+- RIGHT: Timeline Longitudinal (matriz DATA × MODALIDADE + visão por ano + filtros + legenda + seleção p/ Compare).
+
+### 11.3 Tipos (estendidos em `src/types/imaging.ts`, sem duplicar)
+`ClinicalModality`, `Laterality`, `ProcessingStatus`, `TimelineCellStatus`, `ImagingTimelineEntry`,
+`ImagingTimeline`, `ViewportLayout`, `ViewerLoadState`, `ViewportDataset`, `ViewerViewport`,
+`CompareSelection`, `ViewportSyncAxis`, `ViewportSyncState`, `RetiSyncMode`, `RetiSyncModeMeta`,
+`ClinicalWorkspaceGroup/Item/Section`.
+
+### 11.4 Libs / Services / Hooks
+- `lib/imagingModalities.ts`, `lib/viewerWorkspaces.ts`, `lib/imagingTimeline.ts` (helpers puros de UI).
+- `services/imagingTimeline.service.ts` (timeline real: studies + exams, lateralidade real das séries).
+- `services/viewer.service.ts` (datasets de viewport, estados, OD/OS, Compare, ProcessingStatus).
+- `hooks/useImagingTimeline.ts`, `hooks/useDevices.ts`.
+
+### 11.5 Dados
+Somente dados reais (`imaging_studies`, `imaging_series`, `imaging_instances`, `exams`, `devices`).
+Estados vazios reais. **Nenhuma fixture** foi necessária. Nenhum exame fictício exibido.
+
+### 11.6 Limitações restantes (não concluídas — não marcar como pronto)
+- Sem derivados reais (thumbnail/preview): usa o original via URL assinada; sem derivado -> UNSUPPORTED.
+- Analises clínicas quantitativas, RetiSync real (overlay/flicker/difference/alignment/ROI) e
+  registration anatômico pendentes. Synchronize é somente estado de UI.
+- Ferramentas de brilho/contraste, medição e anotação desabilitadas ("em breve").
+- Multi-frame DICOM não renderizado.
+
+### 11.7 Documentação
+`OCULAR_VIEWER_ARCHITECTURE.md`.
+
+## 12. SPRINT 04E-B — REAL VIEWER INTEGRATION (Python Viewer API)
+
+Objetivo: conectar as interfaces do Clinical Imaging Workspace (já existentes) ao
+**Ocular Python Viewer API** real, sem redesenhar UI e sem processar DICOM no browser.
+Contrato autoritativo: `gateway/docs/VIEWER_API_CONTRACT.md` (v1). Nada de endpoints/DTOs/enums
+inventados. Nenhuma alteração no backend Python.
+
+### 12.1 Arquitetura
+`Readdy UI → services → ocularApi.client (JWT + X-Organization-ID) → Ocular Python Viewer API → PostgreSQL + Object Storage`.
+O transporte é escolhido em `hooks/useImagingSource.ts`: Viewer API Python quando
+`VITE_PUBLIC_GATEWAY_URL` está configurado; senão Readdy Backend (fallback LEGACY).
+
+### 12.2 Artefatos criados
+- `types/viewerApi.ts` (DTOs/enums literais do contrato).
+- `lib/ocularViewerMappers.ts` (API DTO → domínio).
+- `services/ocularApi.client.ts` (config/JWT/tenant/Abort/erros).
+- `services/ocularViewerApi.service.ts` (endpoints `/api/v1/imaging/*`).
+- `services/derivativeAccess.service.ts` (signed URL: cache por id + expires_at + single-flight).
+- `hooks/useOcularImaging.ts`, `hooks/useImagingSource.ts`, `hooks/useDerivativeUrl.ts`.
+- `pages/imaging-workspace/components/DerivativeThumb.tsx` (thumbnail lazy).
+
+### 12.3 Alterados
+`types/imaging.ts` (+`UNKNOWN`, proveniência de derivative, `FrameManifest`, `ImagingWorkspaceSource`),
+`lib/imagingModalities.ts` (+`processingStatusToCellStatus`), `services/viewer.service.ts`,
+`pages/imaging-workspace/page.tsx` e componentes (Viewport, ViewerShell, StudySeriesBrowser, LongitudinalTimelinePanel).
+
+### 12.4 Dados / regras
+Cursor pagination (`next_cursor`), THUMBNAIL (browser) vs PREVIEW (viewer/compare), `original.dcm`
+**nunca** como imagem, estados `RECEIVED…UNSUPPORTED`, polling moderado só do que processa,
+frame representativo técnico. Sem fixtures novas.
+
+### 12.5 Documentação
+`READDY_IMAGING_MIGRATION_STATUS.md`; `OCULAR_VIEWER_ARCHITECTURE.md` §18.
+
+### 12.6 Limitações / bloqueios (não concluídas — não marcar como pronto)
+- **Bloqueio:** `org_members.role = physician` fora de `VIEWER_ALLOWED_ROLES` → 403 até ajuste no backend.
+- Sem Local Lab acessível a partir do Readdy: validado por contrato + build; teste ponta-a-ponta real pendente.
+- `VITE_PUBLIC_GATEWAY_URL` precisa ser configurado por ambiente para ativar o path Python.
+- Modelo de derivative do frontend (`image_derivatives`) difere do da API — convivem.
+- **(resolvido na 04E-C)** Envelope de `/instances/{id}/derivatives` alinhado ao backend real (`{ instance_id, items }`); normalização defensiva removida.
+
+## 13. SPRINT 04E-C — FRONTEND CLOSURE / VIEWER CONTRACT ALIGNMENT
+
+Objetivo: fechar a integração frontend da Sprint 04E, alinhando o frontend ao contrato do
+Viewer API e corrigindo o stale state de processamento. **Nenhuma** feature clínica nova,
+**nenhum** redesenho de Viewer, **nenhum** novo backend. Não alterou o backend Python.
+
+### 13.1 Correção do lifecycle PROCESSING → READY (§8/§9/§11)
+- `hooks/useOcularImaging.ts`: mantém o último `ProcessingStatus` por estudo e, na transição de
+  estado pendente → terminal, **revalida** `Study/Series/Instances` já carregados (force),
+  obtendo `thumbnail_derivative_id`/`preview_derivative_id` **sem reload de página**.
+- Thumbnail e PREVIEW passam a aparecer automaticamente após READY (também no Compare).
+- **Stale-state protection:** request identity (generation guard) por Study/Series + guarda de paciente.
+- **Merge de polling corrigido:** o tick usa modo "refresh" (primeira página é autoridade), evitando
+  status/derivative ids obsoletos na timeline; paginação continua em modo "append" (sem duplicar).
+
+### 13.2 Contract alignment
+- Derivative DTO: `instance_id` **removido** do item (04E-C); o `instance_id` vem do envelope da resposta.
+- `listInstanceDerivatives`: consome o envelope real `{ instance_id, items }` (`ApiInstanceDerivativesResponse`);
+  a implementação anterior que tratava a resposta inteira como `ApiDerivativeSummary[]` foi removida.
+- `UNKNOWN` preservado (modalidade em coluna própria; conversão `laterality` isolada no mapper).
+- Fallback Readdy **não** mascara erro do Python quando `VITE_PUBLIC_GATEWAY_URL` está configurado.
+- RBAC: frontend não implementa autorização paralela; `physician` não é bloqueado nem reescrito localmente.
+
+### 13.3 Documentação
+`READDY_IMAGING_MIGRATION_STATUS.md` (incl. **LOCAL E2E VALIDATION**), `OCULAR_VIEWER_ARCHITECTURE.md` §19.
+
+### 13.4 Limitações restantes (não concluídas — não marcar como pronto)
+- E2E local pendente de execução (sem Local Lab acessível a partir do Readdy).
+- `physician` ainda depende de ajuste em `VIEWER_ALLOWED_ROLES` no backend Python.
+- Virtualização da timeline e sincronização de viewport real (eixos frame/slice/crosshair) pendentes.
