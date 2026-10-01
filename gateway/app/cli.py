@@ -48,12 +48,23 @@ python -m app.cli create-dev-viewer-token [--org-id UUID] [--role clinician] [--
     DEVELOPMENT ONLY: adds a user to org_members and prints a user JWT signed with
     ADMIN_JWT_HS256_SECRET (Local Lab) to call the Viewer/Admin API. Refused in
     staging/production and when no HS256 secret is configured.
+python -m app.cli create-dev-patient [--org-id UUID] [--patient-id UUID] [--mrn MRN]
+    DEVELOPMENT ONLY: inserts a fictitious technical patient into the Local Lab's
+    patients table (on Supabase the platform owns it). Refused in staging/production.
+python -m app.cli link-study-patient STUDY_ID --patient-id UUID --reason TEXT
+        [--org-id UUID] [--actor NAME]
+    Explicit, audited link of an UNLINKED study to a patient of the same
+    organization through StudyPatientLinkService (the same service a future Admin
+    API / reconciliation queue uses). Idempotent; never reassigns a linked study.
+    Refused in staging/production unless PATIENT_LINK_CLI_ENABLED=true.
+    Exit code: 0 linked/already_linked, 2 invalid, 3 not found, 4 conflict.
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import getpass
 import json
 import os
 import sys
@@ -74,12 +85,20 @@ from app.domain.errors import (
     DicomInvalid,
     DicomSeriesConflict,
     GatewayError,
+    InvalidRequest,
+    NotFound,
+    PatientLinkConflict,
     StorageIntegrityError,
     StorageUnavailableError,
 )
-from app.models import Connector, ConnectorCredential, Organization
+from app.models import Connector, ConnectorCredential, Organization, Patient
 from app.services.dicom_ingestion import DicomIngestionService
 from app.services.imaging_query import get_study_tree
+from app.services.patient_association import (
+    LinkActor,
+    StudyPatientLinkService,
+    candidate_provider,
+)
 from app.storage import ObjectStorageProvider
 from app.storage.factory import build_storage_provider
 
@@ -87,7 +106,9 @@ from app.storage.factory import build_storage_provider
 LOCAL_LAB_ORG_ID = uuid.UUID("0c0de000-0000-4000-8000-00000000001a")
 LOCAL_LAB_ORG_NAME = "OCULAR Local Lab (development)"
 
-EXIT_OK, EXIT_INVALID, EXIT_CONFLICT, EXIT_STORAGE = 0, 2, 4, 5
+EXIT_OK, EXIT_INVALID, EXIT_NOT_FOUND, EXIT_CONFLICT, EXIT_STORAGE = 0, 2, 3, 4, 5
+# Fictitious, flagged identity of the Local Lab technical patient (never a real person).
+DEV_PATIENT_NAME = "OCULAR LOCAL LAB - TECHNICAL TEST PATIENT"
 
 
 async def create_dev_connector(
@@ -188,6 +209,16 @@ def main(argv: list[str] | None = None) -> int:
     viewer_token.add_argument("--org-id", type=uuid.UUID, default=None)
     viewer_token.add_argument("--role", default="clinician")
     viewer_token.add_argument("--hours", type=float, default=8.0)
+    dev_patient = sub.add_parser("create-dev-patient", help="Technical test patient (dev).")
+    dev_patient.add_argument("--org-id", type=uuid.UUID, default=None)
+    dev_patient.add_argument("--patient-id", type=uuid.UUID, default=None)
+    dev_patient.add_argument("--mrn", default=None, help="fictitious medical record number")
+    link = sub.add_parser("link-study-patient", help="Explicit, audited study->patient link.")
+    link.add_argument("study_id", type=uuid.UUID)
+    link.add_argument("--patient-id", type=uuid.UUID, required=True)
+    link.add_argument("--reason", required=True)
+    link.add_argument("--org-id", type=uuid.UUID, default=LOCAL_LAB_ORG_ID)
+    link.add_argument("--actor", default=None, help="operator name (default: OS user)")
     args = parser.parse_args(argv)
     if args.command in {
         "ingest-dicom",
@@ -197,6 +228,8 @@ def main(argv: list[str] | None = None) -> int:
         "process-instance",
         "show-derivatives",
         "worker-status",
+        "create-dev-patient",
+        "link-study-patient",
     }:
         _configure_cli_logging()
 
@@ -233,6 +266,18 @@ def main(argv: list[str] | None = None) -> int:
     if args.command == "create-dev-viewer-token":
         code, report = asyncio.run(
             create_dev_viewer_token(args.org_id or LOCAL_LAB_ORG_ID, args.role, args.hours)
+        )
+        _write_json(report)
+        return code
+    if args.command == "create-dev-patient":
+        code, report = asyncio.run(
+            create_dev_patient(args.org_id or LOCAL_LAB_ORG_ID, args.patient_id, args.mrn)
+        )
+        _write_json(report)
+        return code
+    if args.command == "link-study-patient":
+        code, report = asyncio.run(
+            link_study_patient(args.org_id, args.study_id, args.patient_id, args.reason, args.actor)
         )
         _write_json(report)
         return code
@@ -427,11 +472,13 @@ async def ingest_dicom(
         organization_id = LOCAL_LAB_ORG_ID
     engine = create_engine(settings)
     try:
+        sessions = create_sessionmaker(engine)
         service = DicomIngestionService(
-            create_sessionmaker(engine),
+            sessions,
             storage or build_storage_provider(settings),
             verify_readback=settings.storage_verify_readback,
             processing_job_max_attempts=settings.processing_job_max_attempts,
+            candidate_provider=candidate_provider(settings, sessions),
         )
         try:
             outcome = await service.ingest_file(path, organization_id, connector_id=connector_id)
@@ -705,6 +752,96 @@ async def create_dev_viewer_token(
         "expires_in_hours": hours,
         "token": token,
     }
+
+
+# ------------------------------------------------------------ patient association
+
+
+async def create_dev_patient(
+    organization_id: uuid.UUID,
+    patient_id: uuid.UUID | None,
+    mrn: str | None,
+    *,
+    settings: Settings | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Local Lab only. `--patient-id` mirrors the id the frontend opens."""
+    settings = settings or get_settings()
+    _refuse_production(settings, "create-dev-patient")
+    patient_id = patient_id or uuid.uuid4()
+    engine = create_engine(settings)
+    try:
+        async with create_sessionmaker(engine)() as session:
+            if await session.get(Organization, organization_id) is None:
+                session.add(Organization(id=organization_id, name=LOCAL_LAB_ORG_NAME))
+                await session.flush()
+            existing = await session.get(Patient, patient_id)
+            if existing is None:
+                session.add(
+                    Patient(
+                        id=patient_id,
+                        organization_id=organization_id,
+                        name=DEV_PATIENT_NAME,
+                        medical_record_number=mrn,
+                        status="active",
+                    )
+                )
+                await session.commit()
+            elif existing.organization_id != organization_id:
+                return EXIT_CONFLICT, {"status": "conflict", "patient_id": str(patient_id)}
+    finally:
+        await engine.dispose()
+    return EXIT_OK, {
+        "status": "created" if existing is None else "exists",
+        "organization_id": str(organization_id),
+        "patient_id": str(patient_id),
+        "medical_record_number": mrn if existing is None else existing.medical_record_number,
+        "synthetic": True,
+    }
+
+
+def _os_user() -> str:
+    try:
+        return getpass.getuser()
+    except (KeyError, OSError):  # container user without a passwd entry
+        return "local-cli"
+
+
+async def link_study_patient(
+    organization_id: uuid.UUID,
+    study_id: uuid.UUID,
+    patient_id: uuid.UUID,
+    reason: str,
+    actor: str | None,
+    *,
+    settings: Settings | None = None,
+) -> tuple[int, dict[str, Any]]:
+    settings = settings or get_settings()
+    if settings.is_production and not settings.patient_link_cli_enabled:
+        raise SystemExit(
+            "link-study-patient is disabled in staging/production "
+            "(PATIENT_LINK_CLI_ENABLED=true to allow it)."
+        )
+    operator = (actor or _os_user()).strip()
+    engine = create_engine(settings)
+    try:
+        service = StudyPatientLinkService(create_sessionmaker(engine))
+        try:
+            link = await service.link_study_to_patient(
+                organization_id=organization_id,
+                study_id=study_id,
+                patient_id=patient_id,
+                actor=LinkActor("cli", operator),
+                reason=reason,
+            )
+        except NotFound as exc:
+            return EXIT_NOT_FOUND, _error_report(exc, study_id=str(study_id))
+        except PatientLinkConflict as exc:
+            return EXIT_CONFLICT, _error_report(exc, study_id=str(study_id))
+        except InvalidRequest as exc:
+            return EXIT_INVALID, _error_report(exc)
+    finally:
+        await engine.dispose()
+    return EXIT_OK, link.to_dict()
 
 
 if __name__ == "__main__":

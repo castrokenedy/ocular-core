@@ -7,6 +7,7 @@ and the writes performed by the temporary TypeScript adapter. Gateway additions
   * processing_jobs.correlation_id           (0002)
   * connector_credentials.expires_at         (0003)
   * imaging_instances.sha256/size_bytes/storage_* (0005, Imaging Core tables)
+  * patients: Clinical Core table, created if absent (0007; column-level read for the Gateway)
 Run scripts/audit_schema.py against a live database before stamping.
 """
 
@@ -21,6 +22,7 @@ from app.models.imaging import (
     ImagingWorker,
 )
 from app.models.ingestion import IngestionSession
+from app.models.patients import Patient
 from app.models.processing import ProcessingJob
 
 __all__ = [
@@ -37,5 +39,6 @@ __all__ = [
     "IngestionSession",
     "OrgMember",
     "Organization",
+    "Patient",
     "ProcessingJob",
 ]

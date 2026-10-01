@@ -42,6 +42,7 @@ from app.domain.connectors.status import ConnectorContext
 from app.domain.errors import InvalidRequest
 from app.schemas.common import ErrorEnvelope
 from app.services.dicom_ingestion import DicomIngestionService, IngestionOutcome
+from app.services.patient_association import candidate_provider
 from app.storage.factory import build_storage_provider
 
 UPLOAD_PATH = "/api/v1/ingestion/dicom-instances"
@@ -64,6 +65,7 @@ def get_ingestion_service(request: Request) -> DicomIngestionService:
             build_storage_provider(settings),
             verify_readback=settings.storage_verify_readback,
             processing_job_max_attempts=settings.processing_job_max_attempts,
+            candidate_provider=candidate_provider(settings, request.app.state.sessionmaker),
         )
         request.app.state.dicom_ingestion = service
     return service

@@ -19,11 +19,11 @@ Referências: [LOCAL_LAB.md](LOCAL_LAB.md), [VIEWER_API_CONTRACT.md](VIEWER_API_
 | Frontend chamando o Gateway local (CORS, `VITE_PUBLIC_GATEWAY_URL`) | Pronto por configuração (§2) |
 | Login real (Supabase) aceito pelo Gateway local | Configuração por ambiente (§2.3); **valores do projeto a confirmar** |
 | Membership do usuário real no banco local | Passo manual explícito (§2.4) |
-| **Associação do estudo a um Patient** | **BLOQUEIO** — ver §5 |
+| Associação do estudo a um Patient | **Pronto**: link manual explícito e auditado (§5); matching automático só por identificador único |
 
-Sem a associação ao Patient, o estudo existe (Study/Series/Instance/derivatives acessíveis
-por id), mas **não aparece** em `/patients/{id}/timeline` e, portanto, na tela
-`/patients/{id}/imaging`.
+Sem associação ao Patient, o estudo existe (Study/Series/Instance/derivatives acessíveis por
+id), mas **não aparece** em `/patients/{id}/timeline` nem na tela `/patients/{id}/imaging`. O
+DICOM sintético nunca é associado automaticamente (§5.1): o E2E usa o link manual (§5.2).
 
 ## 1. Subir e verificar o Local Lab
 
@@ -125,10 +125,14 @@ por C-ECHO + C-STORE (`send-dicom`), espera o processamento, emite um JWT de des
 - `source_sha256` de cada derivative = SHA-256 do original;
 - `/derivatives/{id}/access` → GET na URL assinada: 200, `image/webp`, WebP válido, SHA-256
   igual ao registrado; o mesmo objeto sem assinatura → 403 (bucket privado);
-- `original.dcm` existe e mantém o SHA-256 (`show-study --verify-storage`).
+- `original.dcm` existe e mantém o SHA-256 (`show-study --verify-storage`);
+- associação **manual** (`create-dev-patient` + `link-study-patient`): a timeline do paciente
+  não contém o estudo antes e o contém exatamente uma vez depois; `match_result = MANUAL`;
+  nenhum derivative nem processing job novo.
 
 Saída: JSON sem PHI, sem token e sem URL assinada (só host e `expires_at`). Exit code 0/1.
-Cada execução acrescenta um usuário de desenvolvimento a `org_members` do lab.
+Cada execução acrescenta ao banco do lab um usuário de desenvolvimento (`org_members`) e um
+paciente técnico fictício (`patients`).
 
 ## 4. Roteiro do E2E visual
 
@@ -148,8 +152,8 @@ caminho é convertido para `C:/...` e o container recusa.
 | 9 | Ingestão no Gateway | §6: `imaging.instance.stored` nos logs do gateway; linha em `imaging_instances` |
 | 10 | Worker | §6: `imaging.processing.finished` com `status` nos logs do `imaging-worker` |
 | 11 | READY | `docker compose exec gateway python -m app.cli show-derivatives <instance_id>` → THUMBNAIL e PREVIEW |
-| 12 | Identificar o Patient | **bloqueado** (§5): o estudo fica `UNMATCHED`, `patient_id = null` |
-| 13 | Abrir `/patients/{id}/imaging` | depende do passo 12 |
+| 12 | Identificar e associar o Patient | `study_id` e link manual: §5.2 (o estudo sintético chega `UNMATCHED`) |
+| 13 | Abrir `/patients/{id}/imaging` | `id` = o `--patient-id` usado no link |
 | 14 | Timeline | célula DATA × modalidade (`OCT` para o sintético), status agregado, thumbnail |
 | 15 | Abrir Study | `GET /api/v1/imaging/studies/{id}` |
 | 16 | Expandir Series | `GET /api/v1/imaging/studies/{id}/series` |
@@ -162,35 +166,69 @@ caminho é convertido para `C:/...` e o container recusa.
 | 23 | Original nunca usado como imagem | DevTools → Network: só requisições `…/derivatives/…/preview.webp` ou `thumbnail.webp`; nenhuma para `original.dcm`; a Viewer API não expõe o original |
 | 24 | Sem PHI/token/URL assinada nos logs | §6, último bloco |
 
-## 5. Associação ao Patient — bloqueio atual
+## 5. Associação ao Patient
 
-- O matching é conservador (`app/domain/patients/matching.py`): `MATCHED` exige um
-  identificador confiável (PatientID + issuer) que aponte para **um** paciente sem contradição
-  de data de nascimento, sexo ou sobrenome.
-- A ingestão usa `no_patient_candidates` (`app/services/dicom_ingestion.py`): não há fonte de
-  candidatos no Gateway, então **todo estudo fica `UNMATCHED`** com `patient_id = null`.
-- O DICOM sintético usa a identidade fictícia `OCULAR^SYNTHETIC^TEST` / `SYNTHETIC-0001`,
-  que não corresponde a nenhum paciente.
-- Não existe hoje comando, endpoint nem fluxo para associar manualmente um estudo
-  `UNMATCHED` a um Patient. **O E2E visual da tela `/patients/{id}/imaging` está bloqueado
-  até existir essa associação.**
+### 5.1 Automática (matching conservador, na ingestão) — desligada por padrão
 
-**Menor solução segura proposta** (não implementada; depende de aprovação): um comando
-explícito de associação manual, auditado, só para estudos `UNMATCHED`:
+`PATIENT_MATCHING_ENABLED=false` (padrão): **todo estudo novo fica `UNMATCHED`**, mesmo com
+`PatientID` idêntico a um prontuário; a associação é só pelo link manual (§5.2). Com `true`:
 
+- Candidatos: pacientes **da mesma organização** cujo `medical_record_number` é **igual** ao
+  `PatientID` do DICOM. Busca exata no índice `ix_patients_org_mrn`, lendo no máximo 2
+  linhas; sem fuzzy, sem nome, sem descrição, sem fabricante.
+- Decisão (`app/domain/patients/matching.py`): 1 candidato sem contradição de data de
+  nascimento/sexo → `MATCHED`; 2 ou mais, ou contradição → `CONFLICT`; nenhum → `UNMATCHED`.
+  `CONFLICT`/`UNMATCHED` ficam sem `patient_id`.
+- DICOM com `IssuerOfPatientID`: `patients` não registra emissor, então não é o mesmo
+  identificador → `UNMATCHED`.
+- O DICOM sintético tem `IssuerOfPatientID = OCULAR-LOCAL-LAB` e identidade fictícia: **nunca**
+  é associado automaticamente.
+
+### 5.2 Manual (explícita e auditada)
+
+Capacidade de domínio: `StudyPatientLinkService.link_study_to_patient`
+(`app/services/patient_association.py`). É a única autoridade para associar um estudo a um
+paciente. Hoje é usada pelo CLI; uma futura Admin API ou fila de reconciliação deve reutilizá-la.
+
+- Exige organização, estudo, paciente, ator e motivo (1 a 500 caracteres).
+- Estudo e paciente precisam ser da mesma organização. Inexistente ou de outra organização
+  → `NOT_FOUND`, sem distinção.
+- Aceita somente estudo **sem** `patient_id` (`UNMATCHED` ou `CONFLICT`).
+- Mesma associação de novo → `already_linked`, sem novo evento (idempotente).
+- Estudo já ligado a outro paciente → `PATIENT_LINK_CONFLICT`. Não há reatribuição
+  silenciosa; reatribuir será outro fluxo, explícito.
+- Grava `patient_id`, `match_result = MANUAL` e `status = matched` (quando era `unmatched`).
+  Registra `imaging.study.patient_linked` em `event_log` e em `audit_logs`, com ids, ator,
+  motivo, resultado anterior e correlation id, **sem PHI**.
+- Não copia o estudo, não move objetos, não reprocessa, não cria job e não altera derivatives
+  nem o original.
+
+CLI administrativo local (o mesmo serviço):
+
+```bash
+# 1. study_id do exame enviado (sop_instance_uid impresso pelo generate-test-dicom)
+docker compose exec -T postgres psql -U ocular -d ocular -tAc   "SELECT study_id FROM imaging_instances WHERE sop_instance_uid = '<sop_instance_uid>'"
+
+# 2. paciente técnico no banco do lab. Com o frontend real, use o MESMO id do paciente
+#    que será aberto no frontend (--patient-id); sem ele, um id novo é gerado.
+docker compose exec gateway python -m app.cli create-dev-patient [--patient-id <uuid>]
+
+# 3. associação explícita
+docker compose exec gateway python -m app.cli link-study-patient <study_id>   --patient-id <patient_id> --reason "local-e2e-validation" [--actor <nome>]
+# → {"status": "linked", "match_result": "MANUAL", "previous_match_result": "UNMATCHED", ...}
 ```
-python -m app.cli link-study-patient <study_id> --patient-id <uuid> --org-id <uuid> --reason "<texto>"
-```
 
-- só aceita estudo `unmatched` da organização indicada; nunca altera `MATCHED`/`CONFLICT`;
-- grava `patient_id`, `status = matched`, `match_result = MANUAL`, e um evento
-  `imaging.study.patient_linked` em `event_log` (quem, quando, motivo; sem PHI);
-- não toca no DICOM nem nos derivatives; recusado em staging/produção (como os demais
-  comandos de dev) até existir a versão Admin API com RBAC e auditoria;
-- o `patient_id` é o id do paciente técnico de desenvolvimento cadastrado no frontend.
+- Códigos de saída: `0` linked/already_linked · `2` inválido · `3` não encontrado ·
+  `4` conflito.
+- `--org-id` padrão: organização do Local Lab (`0c0de000-0000-4000-8000-00000000001a`).
+- `create-dev-patient` é só para o lab: recusado em staging/produção. O cadastro real de
+  pacientes pertence ao Clinical Core (OCULAR PostgreSQL), não a este comando.
+- `link-study-patient` é recusado em staging/produção, a menos que
+  `PATIENT_LINK_CLI_ENABLED=true`. A capacidade de domínio não muda com esse bloqueio.
 
-Não adotado: `UPDATE imaging_studies SET patient_id = ...` direto no banco (sem auditoria),
-nem candidatos automáticos por nome, data de nascimento ou PatientID sintético.
+Verificação:
+`GET /api/v1/imaging/patients/<patient_id>/timeline` passa a conter o estudo uma única vez
+(`scripts/local_lab_smoke.py` verifica isso).
 
 ## 6. Observabilidade durante o teste
 

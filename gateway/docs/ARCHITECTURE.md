@@ -10,12 +10,26 @@ validação, metadata, Study/Series/Instance) ainda não ligada a rotas — ver
 [DICOM_PIPELINE.md](DICOM_PIPELINE.md).
 
 ```
-Connector ──HTTPS──▶ ALB ──▶ Gateway (N tasks stateless) ──▶ PostgreSQL (RDS / Supabase)
+Connector ──HTTPS──▶ ALB ──▶ Gateway (N tasks stateless) ──▶ OCULAR PostgreSQL (Local Lab → RDS/Aurora)
 Admin UI  ──HTTPS──▶  │            │  role ocular_gateway      ├─ ingestion_sessions
                       │            │  + RLS por transação      ├─ processing_jobs  ◀── workers (futuro)
                       │            │                           └─ event_log (outbox) ──▶ EventBridge (futuro)
                       │            └─▶ ObjectStorageProvider ──▶ S3 (futuro)
 ```
+
+### 1.1 Plataforma de dados (decisão arquitetural)
+
+| Componente | Papel | Desenvolvimento | Produção (alvo) |
+| --- | --- | --- | --- |
+| **OCULAR PostgreSQL** | **system of record clínico** (Clinical Core: pacientes, estudos, instâncias, derivatives, jobs, eventos, auditoria) | PostgreSQL do Local Lab | PostgreSQL gerenciado na AWS (RDS/Aurora ou equivalente) |
+| Object storage | originais DICOM (imutáveis) e derivatives | MinIO | S3 |
+| Supabase / Readdy | **dependência transicional** do frontend e da identidade (login/JWT) | projeto Readdy | a ser substituída; **não** é o banco alvo do Clinical Core |
+
+- O frontend depende da **OCULAR API** (Gateway/Viewer API), não do banco clínico diretamente.
+- Nenhuma nova dependência clínica permanente no Supabase. As migrations do Gateway (em
+  especial `0007`) visam o OCULAR PostgreSQL; nenhuma é executada contra o Supabase/Readdy.
+- Qualquer banco existente só recebe migrations depois do schema audit
+  (`scripts/audit_schema.py`).
 
 ## 2. Camadas
 
@@ -140,6 +154,7 @@ pré-assinada, `If-None-Match: *`, `x-amz-checksum-sha256`, SSE-KMS, Object Lock
 | `0004_gateway_role_and_rls` | role `ocular_gateway`, grants mínimos, policies RLS | `upgrade` após revisar policies existentes | idem |
 | `0005_imaging_core` | `imaging_studies/series/instances` (`IF NOT EXISTS`), colunas `sha256`/`storage_*`, unicidade por UID e organização, grants (sem DELETE) + RLS | `upgrade` após auditar duplicatas de `SeriesInstanceUID` | idem |
 | `0006_imaging_processing` | lease/retry em `processing_jobs`, `processing_*` em `imaging_instances`, `imaging_derivatives`, `imaging_workers`, role `ocular_worker` + RLS | `upgrade` | idem |
+| `0007_patient_association` | `patients` do Clinical Core (`IF NOT EXISTS`, sem tabela paralela), índice `ix_patients_org_mrn`, leitura por coluna (sem nome/contato) + RLS para `ocular_gateway`, `UPDATE (patient_id, match_result)` em `imaging_studies` | só OCULAR PostgreSQL, após schema audit (tabela `patients` existente é reutilizada; exige `id, organization_id, medical_record_number, dob, sex`). **Nunca no Supabase/Readdy** | `upgrade head` |
 
 Banco existente: audit → reconcile (migrations novas) → `stamp 0001_baseline` → `upgrade head` →
 audit. Estado da auditoria do Supabase: [DATABASE_SCHEMA_AUDIT.md](DATABASE_SCHEMA_AUDIT.md).
@@ -167,3 +182,16 @@ object storage. O processo HTTP não faz processamento de pixels. A Viewer API
 (`/api/v1/imaging/*`, JWT de usuário + membership) lê o modelo e emite URLs assinadas
 temporárias. Ver [IMAGING_PROCESSING_ARCHITECTURE.md](IMAGING_PROCESSING_ARCHITECTURE.md) e
 [VIEWER_API_CONTRACT.md](VIEWER_API_CONTRACT.md).
+
+## 12. Associação de pacientes (Sprint 04E)
+
+- **Link manual** explícito e auditado: `StudyPatientLinkService` é a única autoridade
+  (CLI hoje; Admin API e fila de reconciliação no futuro). Detalhes:
+  [LOCAL_VIEWER_E2E.md §5](LOCAL_VIEWER_E2E.md).
+- **Matching automático** é *opt-in*: `PATIENT_MATCHING_ENABLED=false` por padrão (fail-safe
+  durante a validação com equipamentos reais). Ligado, ele só associa por identificador único
+  exato (`PatientID` = `medical_record_number`, mesma organização, sem contradição
+  demográfica). Ambíguo → `CONFLICT`; nada → `UNMATCHED`.
+- **Decisão futura (não implementada):** a flag global deve evoluir para uma política por
+  organização, equipamento ou integração, com modos como `MANUAL_ONLY`, `EXACT_PATIENT_ID` e
+  `EXACT_PATIENT_ID_WITH_DEMOGRAPHICS`.

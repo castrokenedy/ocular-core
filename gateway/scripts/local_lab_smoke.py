@@ -7,6 +7,7 @@ already exist in the containers:
 
   connector: python -m ocular_connector generate-test-dicom / send-dicom (synthetic, no PHI)
   gateway:   python -m app.cli show-study --verify-storage / create-dev-viewer-token (dev only)
+             create-dev-patient + link-study-patient (explicit MANUAL association)
   postgres:  one read-only SELECT to find the instance by its synthetic SOP Instance UID
 
 then calls the real Viewer API with a development user JWT (role `physician`) exactly as the
@@ -180,6 +181,8 @@ class Smoke:
         for derivative in derivatives:
             self.check_access(derivative)
 
+        self.check_manual_link(org_id, study_id, instance_id, derivatives)
+
         shown = self.gateway_cli("show-study", study_id, "--org-id", org_id, "--verify-storage")
         original = shown["series"][0]["instances"][0]
         intact = (
@@ -188,6 +191,49 @@ class Smoke:
             and original["storage"]["key"].endswith("/original.dcm")
         )
         self.check("original.dcm intact (exists, sha256 unchanged)", intact)
+
+    def check_manual_link(
+        self, org_id: str, study_id: str, instance_id: str, derivatives: list[dict[str, Any]]
+    ) -> None:
+        """The synthetic exam stays UNMATCHED; a MANUAL, audited link makes it visible."""
+        patient = self.gateway_cli("create-dev-patient", "--org-id", org_id)
+        patient_id = str(patient["patient_id"])
+        timeline = f"/patients/{patient_id}/timeline"
+        before = [i["study_id"] for i in self.api(timeline)["items"]]
+        self.check("timeline before link: study absent", study_id not in before)
+        jobs = "SELECT count(*) FROM processing_jobs WHERE entity_id = :'id'::uuid;"
+        jobs_before = self.sql_scalar(jobs, id=instance_id)
+
+        link = self.gateway_cli(
+            "link-study-patient", study_id, "--org-id", org_id, "--patient-id", patient_id,
+            "--reason", "local-lab-smoke: manual link", "--actor", "local-lab-smoke",
+        )  # fmt: skip
+        manual = link.get("status") == "linked" and link.get("match_result") == "MANUAL"
+        self.check("link-study-patient -> linked, match_result MANUAL", manual, response=link)
+        after = [i["study_id"] for i in self.api(timeline)["items"]]
+        self.check("timeline after link: study exactly once", after.count(study_id) == 1)
+
+        again = self.api(f"/instances/{instance_id}/derivatives")["items"]
+        unchanged = sorted(d["id"] for d in again) == sorted(d["id"] for d in derivatives)
+        self.check("link did not touch derivatives", unchanged)
+        self.check(
+            "link did not create processing jobs",
+            self.sql_scalar(jobs, id=instance_id) == jobs_before,
+        )
+        self.report["patient_association"] = {
+            "mode": "MANUAL (link-study-patient)",
+            "patient_id": patient_id,
+            "previous_match_result": link.get("previous_match_result"),
+        }
+
+    def sql_scalar(self, query: str, **variables: str) -> str:
+        """Read-only query on stdin; values are bound as psql variables (:'name')."""
+        bound = [arg for name, value in variables.items() for arg in ("-v", f"{name}={value}")]
+        return self.compose(
+            "exec", "-T", "postgres", "psql", "-U", self.args.postgres_user,
+            "-d", self.args.postgres_db, "-tA", "-v", "ON_ERROR_STOP=1", *bound,
+            stdin=query,
+        ).strip()  # fmt: skip
 
     def check_access(self, derivative: dict[str, Any]) -> None:
         kind = derivative["derivative_type"]

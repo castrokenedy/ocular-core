@@ -137,6 +137,16 @@ class Settings(BaseSettings):
         ]
     )
 
+    # --- patient association (0007) ---------------------------------------
+    # Automatic matching is opt-in (fail-safe while real devices are validated). true =
+    # exact MRN lookup feeding the conservative matcher (MATCHED only for one unique
+    # identifier without contradicting demographics). false = every new study UNMATCHED;
+    # association then only through the explicit, audited manual link.
+    patient_matching_enabled: bool = False
+    # `python -m app.cli link-study-patient` in staging/production: off unless enabled.
+    # The domain service is the same either way; this only gates the local admin CLI.
+    patient_link_cli_enabled: bool = False
+
     # --- DICOM upload from connectors (POST /api/v1/ingestion/dicom-instances) ---
     max_dicom_upload_bytes: int = 1024 * 1024 * 1024  # 1 GiB per instance
     dicom_upload_tmp_dir: str | None = None  # None = system temp dir (tmpfs in the container)

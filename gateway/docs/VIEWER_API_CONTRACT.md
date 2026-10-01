@@ -146,6 +146,10 @@ modalidade clínica. Um estudo com OCT e retinografia gera duas entradas com o m
 ```
 
 `status` e `match_result` mantêm o vocabulário do Imaging Core (`src/types/imaging.ts`).
+`match_result`: `MATCHED` (identificador único, automático) · `UNMATCHED` · `CONFLICT`
+(ambíguo ou demografia contraditória; sem paciente) · `MANUAL` (associado explicitamente por
+uma pessoa, auditado: `imaging.study.patient_linked`). Só estudos com `patient_id` aparecem na
+timeline do paciente.
 
 ### Series
 

@@ -40,6 +40,19 @@ def normalize_name_component(raw: str | None) -> str | None:
     return collapsed or None
 
 
+_SEX_CODES = {
+    "F": "F", "FEMALE": "F", "FEMININO": "F",
+    "M": "M", "MALE": "M", "MASCULINO": "M",
+    "O": "O", "OTHER": "O", "OUTRO": "O",
+}  # fmt: skip
+
+
+def normalize_sex(raw: str | None) -> str | None:
+    """DICOM PatientSex vocabulary (F/M/O). Unrecognized values → None (not compared)."""
+    key = normalize_name_component(raw)
+    return _SEX_CODES.get(key) if key else None
+
+
 @dataclass(frozen=True, slots=True, repr=False)
 class PatientMatchingInput:
     external_id: str | None

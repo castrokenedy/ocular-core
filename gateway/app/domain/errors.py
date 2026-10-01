@@ -30,6 +30,7 @@ class ErrorCode(StrEnum):
     DICOM_SERIES_CONFLICT = "DICOM_SERIES_CONFLICT"
     STORAGE_UNAVAILABLE = "STORAGE_UNAVAILABLE"
     STORAGE_INTEGRITY_ERROR = "STORAGE_INTEGRITY_ERROR"
+    PATIENT_LINK_CONFLICT = "PATIENT_LINK_CONFLICT"
 
 
 class GatewayError(Exception):
@@ -118,6 +119,14 @@ class DatabaseUnavailable(GatewayError):
     code = ErrorCode.DATABASE_UNAVAILABLE
     http_status = 503
     default_message = "The service is temporarily unavailable."
+
+
+class PatientLinkConflict(GatewayError):
+    """The study is already linked to another patient: reassignment is a separate workflow."""
+
+    code = ErrorCode.PATIENT_LINK_CONFLICT
+    http_status = 409
+    default_message = "The study is already linked to another patient."
 
 
 class InternalError(GatewayError):
