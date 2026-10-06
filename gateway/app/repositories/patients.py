@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import uuid
+from dataclasses import dataclass
 from datetime import date
 
 from sqlalchemy import select
@@ -25,8 +26,23 @@ def _as_date(value: object) -> date | None:
     return None
 
 
+@dataclass(frozen=True, slots=True, repr=False)
+class PatientSummaryRecord:
+    """Clinical identification for the Imaging Workspace. PHI: never log or repr it."""
+
+    id: uuid.UUID
+    name: str
+    medical_record_number: str | None
+    dob: date | None
+    sex: str | None
+
+    def __repr__(self) -> str:
+        return f"PatientSummaryRecord(id={self.id!s}, <redacted>)"
+
+
 class PatientRepository:
-    """Reads only id, organization_id, medical_record_number, dob, sex (0007 column grants)."""
+    """Column grants (0007 + 0008): id, organization_id, name, medical_record_number, dob, sex.
+    Always select those columns explicitly — never the whole entity."""
 
     def __init__(self, session: AsyncSession) -> None:
         self._session = session
@@ -62,3 +78,28 @@ class PatientRepository:
             )
         )
         return found is not None
+
+    async def get_summary(
+        self, organization_id: uuid.UUID, patient_id: uuid.UUID
+    ) -> PatientSummaryRecord | None:
+        """Tenant-scoped: a patient of another organization is indistinguishable from none."""
+        row = (
+            await self._session.execute(
+                select(
+                    Patient.id,
+                    Patient.name,
+                    Patient.medical_record_number,
+                    Patient.dob,
+                    Patient.sex,
+                ).where(Patient.organization_id == organization_id, Patient.id == patient_id)
+            )
+        ).one_or_none()
+        if row is None:
+            return None
+        return PatientSummaryRecord(
+            id=row.id,
+            name=row.name,
+            medical_record_number=row.medical_record_number,
+            dob=_as_date(row.dob),
+            sex=row.sex,
+        )

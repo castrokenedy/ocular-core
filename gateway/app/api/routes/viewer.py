@@ -1,6 +1,7 @@
 """Viewer API (user JWT, same identity/membership resolution as the Admin API; roles in
 VIEWER_ALLOWED_ROLES). Contract: docs/VIEWER_API_CONTRACT.md.
 
+GET /api/v1/imaging/patients/{patient_id}/summary         → name/MRN/dob/sex (5 fields)
 GET /api/v1/imaging/patients/{patient_id}/timeline
 GET /api/v1/imaging/studies/{study_id}
 GET /api/v1/imaging/studies/{study_id}/series
@@ -33,6 +34,7 @@ from app.schemas.viewer import (
     DerivativeList,
     InstanceDetail,
     InstancePage,
+    PatientSummary,
     SeriesPage,
     StudyDetail,
     TimelinePage,
@@ -95,6 +97,14 @@ async def timeline(
     page = await viewer.timeline(patient_id, filters, cursor, limit)
     await session.commit()
     return page
+
+
+@router.get("/patients/{patient_id}/summary", response_model=PatientSummary)
+async def patient_summary(patient_id: str, viewer: Viewer, session: DbSession) -> PatientSummary:
+    """Imaging Workspace header + access gate (OCULAR is the authority, not Supabase)."""
+    body = await viewer.patient_summary(patient_id)
+    await session.commit()
+    return body
 
 
 @router.get("/studies/{study_id}", response_model=StudyDetail)

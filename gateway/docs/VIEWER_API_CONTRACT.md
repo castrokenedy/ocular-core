@@ -43,6 +43,7 @@ X-Organization-ID: <uuid>      # somente quando o usuário pertence a várias or
 
 | Método e path | Uso | Paginação |
 | --- | --- | --- |
+| `GET /api/v1/imaging/patients/{patient_id}/summary` | identificação clínica do paciente (gate de acesso do Imaging Workspace) | — |
 | `GET /api/v1/imaging/patients/{patient_id}/timeline` | matriz DATA × MODALIDADE CLÍNICA | cursor, `limit` ≤ 200 (padrão 50) |
 | `GET /api/v1/imaging/studies/{study_id}` | detalhe do estudo | — |
 | `GET /api/v1/imaging/studies/{study_id}/series` | séries do estudo | cursor (padrão 100) |
@@ -128,6 +129,36 @@ modalidade clínica. Um estudo com OCT e retinografia gera duas entradas com o m
   traz todos.
 - Estudos ainda sem paciente associado (`UNMATCHED`) não aparecem na timeline de nenhum
   paciente.
+
+### Patient summary
+
+`GET /api/v1/imaging/patients/{id}/summary` → `PatientSummary` (exatamente estes campos):
+
+```json
+{
+  "id": "dd6a28a8-0000-4000-8000-000000000001",
+  "name": "PACIENTE TÉCNICO FICTÍCIO",
+  "medical_record_number": "LAB-0001",
+  "dob": "1980-02-03",
+  "sex": "F"
+}
+```
+
+| Campo | Tipo |
+| --- | --- |
+| `id` | uuid (string) |
+| `name` | string |
+| `medical_record_number`, `sex` | string \| null |
+| `dob` | date `YYYY-MM-DD` \| null |
+
+- Fonte: PostgreSQL OCULAR (`patients`), sempre filtrada pela organização da membership. É a
+  autoridade de existência e acesso do paciente no Imaging Workspace; o Supabase/Readdy não
+  participa.
+- Nunca expõe e-mail, telefone, status, notas nem `organization_id`. O role do banco
+  `ocular_gateway` nem consegue ler essas colunas (migrations 0007/0008).
+- Paciente inexistente, id malformado ou de outra organização → **404 `NOT_FOUND`**, idênticos
+  (sem oráculo de existência). Sem token → 401; sem membership ou role fora de
+  `VIEWER_ALLOWED_ROLES` → 403.
 
 ### Study
 

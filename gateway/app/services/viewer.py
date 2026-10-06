@@ -36,6 +36,7 @@ from app.imaging.vocabulary import (
     normalize_laterality,
 )
 from app.models import ImagingDerivative, ImagingInstance, ImagingSeries, ImagingStudy
+from app.repositories.patients import PatientRepository
 from app.schemas.viewer import (
     DerivativeAccess,
     DerivativeList,
@@ -44,6 +45,7 @@ from app.schemas.viewer import (
     InstanceDetail,
     InstancePage,
     InstanceSummary,
+    PatientSummary,
     SeriesPage,
     SeriesSummary,
     StudyDetail,
@@ -350,6 +352,20 @@ class ViewerService:
         if study is None:
             raise NotFound()
         return study
+
+    async def patient_summary(self, patient_id: str) -> PatientSummary:
+        """Unknown, malformed or other-organization ids are all the same 404."""
+        await self._bind()
+        record = await PatientRepository(self._session).get_summary(self.org, parse_id(patient_id))
+        if record is None:
+            raise NotFound()
+        return PatientSummary(
+            id=str(record.id),
+            name=record.name,
+            medical_record_number=record.medical_record_number,
+            dob=record.dob,
+            sex=record.sex,
+        )
 
     async def get_study(self, study_id: str) -> StudyDetail:
         study = await self._study(study_id)

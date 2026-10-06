@@ -155,6 +155,7 @@ pré-assinada, `If-None-Match: *`, `x-amz-checksum-sha256`, SSE-KMS, Object Lock
 | `0005_imaging_core` | `imaging_studies/series/instances` (`IF NOT EXISTS`), colunas `sha256`/`storage_*`, unicidade por UID e organização, grants (sem DELETE) + RLS | `upgrade` após auditar duplicatas de `SeriesInstanceUID` | idem |
 | `0006_imaging_processing` | lease/retry em `processing_jobs`, `processing_*` em `imaging_instances`, `imaging_derivatives`, `imaging_workers`, role `ocular_worker` + RLS | `upgrade` | idem |
 | `0007_patient_association` | `patients` do Clinical Core (`IF NOT EXISTS`, sem tabela paralela), índice `ix_patients_org_mrn`, leitura por coluna (sem nome/contato) + RLS para `ocular_gateway`, `UPDATE (patient_id, match_result)` em `imaging_studies` | só OCULAR PostgreSQL, após schema audit (tabela `patients` existente é reutilizada; exige `id, organization_id, medical_record_number, dob, sex`). **Nunca no Supabase/Readdy** | `upgrade head` |
+| `0008_patient_summary_name` | `GRANT SELECT (name) ON patients` ao `ocular_gateway` (summary do Imaging Workspace); e-mail/telefone/notas/status continuam sem grant | só OCULAR PostgreSQL. **Nunca no Supabase/Readdy** | `upgrade head` |
 
 Banco existente: audit → reconcile (migrations novas) → `stamp 0001_baseline` → `upgrade head` →
 audit. Estado da auditoria do Supabase: [DATABASE_SCHEMA_AUDIT.md](DATABASE_SCHEMA_AUDIT.md).

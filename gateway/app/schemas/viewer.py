@@ -152,6 +152,20 @@ class DerivativeList(BaseModel):
     items: list[DerivativeSummary]
 
 
+class PatientSummary(BaseModel):
+    """Clinical identification for the Imaging Workspace — exactly these five fields.
+
+    Source of truth: the OCULAR PostgreSQL (tenant-scoped). Never e-mail, phone,
+    status, notes or any other column.
+    """
+
+    id: str
+    name: str
+    medical_record_number: str | None
+    dob: date | None
+    sex: str | None
+
+
 class DerivativeAccess(BaseModel):
     derivative_id: str
     derivative_type: DerivativeType
