@@ -3,6 +3,8 @@ import { Link, useParams } from "react-router-dom";
 import { usePatient } from "@/hooks/usePatient";
 import { usePatientExams } from "@/hooks/usePatientExams";
 import { useImagingSource } from "@/hooks/useImagingSource";
+import { useImagingPatientSummary } from "@/hooks/useImagingPatientSummary";
+import { ocularGatewayConfigured } from "@/services/ocularApi.client";
 import { useDevices, deviceDisplayName } from "@/hooks/useDevices";
 import { formatDatePtBr } from "@/lib/clinicalIds";
 import { modalityMeta, normalizeModality, parseLaterality } from "@/lib/imagingModalities";
@@ -38,6 +40,93 @@ interface ViewerTarget {
   instanceId: string | null;
 }
 
+/**
+ * Tela de estado de acesso/erro para a rota Gateway-autoritativa. O texto nunca
+ * expõe detalhe técnico (status HTTP/código interno) — só a categoria ao usuário.
+ */
+function AccessStatusScreen({
+  icon,
+  message,
+  actionLabel,
+  actionTo,
+  onRetry,
+}: {
+  icon: string;
+  message: string;
+  actionLabel: string;
+  actionTo?: string;
+  onRetry?: () => void;
+}) {
+  return (
+    <div className="mx-auto flex max-w-[1400px] flex-col items-center justify-center gap-3 py-24 text-center">
+      <i className={`${icon} text-4xl text-foreground-300`} />
+      <p className="text-sm text-foreground-600">{message}</p>
+      {actionTo ? (
+        <Link to={actionTo} className="whitespace-nowrap rounded-md bg-primary-500 px-4 py-2 text-sm font-semibold text-background-50 hover:bg-primary-600">
+          {actionLabel}
+        </Link>
+      ) : (
+        <button
+          type="button"
+          onClick={onRetry}
+          className="whitespace-nowrap rounded-md bg-primary-500 px-4 py-2 text-sm font-semibold text-background-50 hover:bg-primary-600"
+        >
+          {actionLabel}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/** Tela por categoria de erro HTTP do Gateway — nunca "não encontrado" para 5xx/rede. */
+function gatewayErrorScreen(status: number | null, onRetry: () => void) {
+  switch (status) {
+    case 401:
+      return (
+        <AccessStatusScreen
+          icon="ri-lock-line"
+          message="Sessão expirada. Faça login novamente."
+          actionLabel="Ir para login"
+          actionTo="/login"
+        />
+      );
+    case 403:
+      return (
+        <AccessStatusScreen
+          icon="ri-shield-cross-line"
+          message="Você não tem permissão para acessar este paciente."
+          actionLabel="Voltar para pacientes"
+          actionTo="/patients"
+        />
+      );
+    case 404:
+      return (
+        <AccessStatusScreen
+          icon="ri-user-unfollow-line"
+          message="Paciente ou recurso não encontrado."
+          actionLabel="Voltar para pacientes"
+          actionTo="/patients"
+        />
+      );
+    default:
+      return (
+        <AccessStatusScreen
+          icon="ri-error-warning-line"
+          message="Não foi possível carregar os dados. Tente novamente."
+          actionLabel="Tentar novamente"
+          onRetry={onRetry}
+        />
+      );
+  }
+}
+
+const LOADING_SKELETON = (
+  <div className="mx-auto max-w-[1400px] space-y-4">
+    <div className="h-14 animate-pulse rounded-lg bg-background-100" />
+    <div className="h-[70vh] animate-pulse rounded-lg bg-background-100" />
+  </div>
+);
+
 /** Chave de data local, tolerante a strings date-only ("YYYY-MM-DD"). */
 function toDateKey(iso: string | null | undefined): string | null {
   if (!iso) return null;
@@ -66,7 +155,12 @@ function layoutForCount(count: number): ViewportLayout {
 export default function ImagingWorkspace() {
   const { id: patientId } = useParams<{ id: string }>();
 
-  const patientState = usePatient(patientId);
+  // Gateway configurado: o PostgreSQL OCULAR (via Gateway) é a ÚNICA fonte de
+  // existência, acesso e identificação do paciente nesta rota. `usePatient`
+  // (Supabase/Readdy) só roda no caminho legado, sem Gateway.
+  const gatewayMode = ocularGatewayConfigured();
+  const patientState = usePatient(gatewayMode ? undefined : patientId);
+  const patientSummary = useImagingPatientSummary(patientId);
   const examsState = usePatientExams(patientId);
   const source = useImagingSource(patientId);
   const devicesState = useDevices();
@@ -315,12 +409,14 @@ export default function ImagingWorkspace() {
   }
 
   function refreshAll() {
-    patientState.reload();
+    if (gatewayMode) patientSummary.reload();
+    else patientState.reload();
     examsState.reload();
     source.reload();
   }
 
-  const refreshing = patientState.loading || source.loading;
+  const refreshing =
+    (gatewayMode ? patientSummary.status === "loading" : patientState.loading) || source.loading;
   const sourceLabel = source.source === "python" ? "Viewer API" : "Readdy Backend";
 
   // ── Estados de página ───────────────────────────────────────
@@ -336,26 +432,36 @@ export default function ImagingWorkspace() {
     );
   }
 
-  if (patientState.loading) {
-    return (
-      <div className="mx-auto max-w-[1400px] space-y-4">
-        <div className="h-14 animate-pulse rounded-lg bg-background-100" />
-        <div className="h-[70vh] animate-pulse rounded-lg bg-background-100" />
-      </div>
-    );
-  }
-
-  const patient = patientState.data;
-  if (!patient) {
-    return (
-      <div className="mx-auto max-w-[1400px] flex flex-col items-center justify-center gap-3 py-24 text-center">
-        <i className="ri-user-unfollow-line text-4xl text-foreground-300" />
-        <p className="text-sm text-foreground-600">Paciente não encontrado ou sem acesso.</p>
-        <Link to="/patients" className="whitespace-nowrap rounded-md bg-primary-500 px-4 py-2 text-sm font-semibold text-background-50 hover:bg-primary-600">
-          Voltar para pacientes
-        </Link>
-      </div>
-    );
+  // OCULAR Gateway é a autoridade desta rota: GET /patients/{id}/summary decide
+  // existência + acesso (membership, role, tenant) e fornece nome/MRN/nascimento/
+  // sexo. O Supabase/Readdy não participa. Enquanto o summary carrega, só skeleton
+  // (nunca um falso "não encontrado"); 5xx/rede viram erro de carregamento.
+  let patient;
+  if (gatewayMode) {
+    if (patientSummary.status === "idle" || patientSummary.status === "loading") {
+      return LOADING_SKELETON;
+    }
+    if (patientSummary.status === "error" || !patientSummary.data) {
+      return gatewayErrorScreen(patientSummary.errorStatus, patientSummary.reload);
+    }
+    const hasTimelineData = source.groups.length > 0 || source.timeline.entries.length > 0;
+    if (source.loading && !hasTimelineData && !source.error) return LOADING_SKELETON;
+    if (source.error) return gatewayErrorScreen(source.errorStatus, source.reload);
+    patient = patientSummary.data;
+  } else {
+    // Caminho legado (Gateway não configurado): comportamento preservado.
+    if (patientState.loading) return LOADING_SKELETON;
+    if (!patientState.data) {
+      return (
+        <AccessStatusScreen
+          icon="ri-user-unfollow-line"
+          message="Paciente não encontrado ou sem acesso."
+          actionLabel="Voltar para pacientes"
+          actionTo="/patients"
+        />
+      );
+    }
+    patient = patientState.data;
   }
 
   return (

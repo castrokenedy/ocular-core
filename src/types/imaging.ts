@@ -264,6 +264,8 @@ export interface ImagingWorkspaceSource {
   timeline: ImagingTimeline;
   loading: boolean;
   error: string | null;
+  /** Status HTTP real do erro do Gateway (401/403/404/5xx), quando disponível. */
+  errorStatus: number | null;
   reload: () => void;
   source: "python" | "readdy";
   configured: boolean;

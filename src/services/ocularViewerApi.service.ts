@@ -4,6 +4,7 @@
 // A UI NUNCA chama o Gateway diretamente — tudo passa por aqui.
 //
 // Endpoints (exatamente os do contrato):
+//   GET /api/v1/imaging/patients/{patient_id}/summary    (nome, MRN, nascimento, sexo)
 //   GET /api/v1/imaging/patients/{patient_id}/timeline   (cursor, limit ≤ 200)
 //   GET /api/v1/imaging/studies/{study_id}
 //   GET /api/v1/imaging/studies/{study_id}/series        (cursor, padrão 100)
@@ -20,6 +21,7 @@ import type {
   ApiInstanceDetail,
   ApiInstanceSummary,
   ApiPage,
+  ApiPatientSummary,
   ApiSeriesSummary,
   ApiStudyDetail,
   ApiTimelineResponse,
@@ -66,6 +68,18 @@ export function getPatientTimeline(
       },
       signal: opts.signal,
     }
+  );
+}
+
+// Patient summary — existência + acesso + identificação do paciente para o Imaging
+// Workspace. O Gateway é a autoridade: paciente de outra organização = 404.
+export function getImagingPatientSummary(
+  patientId: string,
+  opts: ApiAbortOptions = {}
+): Promise<ApiPatientSummary> {
+  return ocularRequest<ApiPatientSummary>(
+    `/imaging/patients/${encodeURIComponent(patientId)}/summary`,
+    { signal: opts.signal }
   );
 }
 

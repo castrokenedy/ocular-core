@@ -2,8 +2,15 @@ import { Link } from "react-router-dom";
 import { ageFromDob, formatDatePtBr } from "@/lib/clinicalIds";
 import type { Patient } from "@/types/clinical";
 
+/**
+ * Dados mínimos confirmados pelo Gateway (id sempre real). Os demais campos
+ * só existem quando há enriquecimento demográfico local disponível — nunca
+ * são inferidos ou fabricados quando ausentes.
+ */
+type HeaderPatient = Pick<Patient, "id"> & Partial<Omit<Patient, "id">>;
+
 interface ImagingWorkspaceHeaderProps {
-  patient: Patient;
+  patient: HeaderPatient;
   organizationLabel?: string | null;
   examCount: number;
   studyCount: number;
@@ -26,11 +33,14 @@ export default function ImagingWorkspaceHeader({
   onRefresh,
 }: ImagingWorkspaceHeaderProps) {
   const age = ageFromDob(patient.dob);
+  const displayName = patient.name?.trim() || "Nome não disponível";
   const initials = patient.name
-    .split(" ")
-    .map((n) => n[0])
-    .slice(0, 2)
-    .join("");
+    ? patient.name
+        .split(" ")
+        .map((n) => n[0])
+        .slice(0, 2)
+        .join("")
+    : "—";
 
   const facts = [
     {
@@ -70,7 +80,7 @@ export default function ImagingWorkspaceHeader({
         <div className="min-w-0">
           <div className="flex items-center gap-2">
             <h1 className="truncate font-heading text-base font-bold text-foreground-950">
-              {patient.name}
+              {displayName}
             </h1>
             <span className="hidden shrink-0 rounded-full bg-secondary-100 px-2 py-0.5 text-[10px] font-semibold uppercase tracking-wide text-secondary-800 sm:inline">
               Clinical Imaging Workspace

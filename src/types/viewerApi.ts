@@ -81,6 +81,17 @@ export interface ApiTimelineResponse extends ApiPage<ApiTimelineItem> {
   patient_id: string;
 }
 
+// Patient summary — identificação clínica do Imaging Workspace.
+// Fonte: PostgreSQL OCULAR via Gateway (tenant-scoped). Exatamente estes 5 campos;
+// e-mail/telefone/status nunca são expostos.
+export interface ApiPatientSummary {
+  id: string;
+  name: string;
+  medical_record_number: string | null;
+  dob: string | null; // "YYYY-MM-DD"
+  sex: string | null;
+}
+
 // §4 — Study
 export interface ApiStudyDetail {
   id: string;

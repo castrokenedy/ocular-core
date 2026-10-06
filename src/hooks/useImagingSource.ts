@@ -27,6 +27,7 @@ export function useReaddyImaging(patientId?: string): ImagingWorkspaceSource {
     timeline: timeline.data ?? { entries: [], modalities: [], dates: [] },
     loading: imaging.loading || timeline.loading,
     error: imaging.error ?? timeline.error,
+    errorStatus: null,
     reload,
     source: "readdy",
     configured: false,

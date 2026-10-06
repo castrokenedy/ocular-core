@@ -7,7 +7,12 @@ import {
   mapTimelineItemToEntry,
   mapTimelineItemToStudy,
 } from "@/lib/ocularViewerMappers";
-import { isAbortError, ocularApiErrorMessage, ocularGatewayConfigured } from "@/services/ocularApi.client";
+import {
+  isAbortError,
+  isOcularApiError,
+  ocularApiErrorMessage,
+  ocularGatewayConfigured,
+} from "@/services/ocularApi.client";
 import {
   getPatientTimeline,
   getStudy,
@@ -83,6 +88,7 @@ export function useOcularImaging(patientId?: string): ImagingWorkspaceSource {
   const [loading, setLoading] = useState(false);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [errorStatus, setErrorStatus] = useState<number | null>(null);
   const [seriesLoading, setSeriesLoading] = useState<Record<string, boolean>>({});
   const [instancesLoading, setInstancesLoading] = useState<Record<string, boolean>>({});
   const [nonce, setNonce] = useState(0);
@@ -114,6 +120,7 @@ export function useOcularImaging(patientId?: string): ImagingWorkspaceSource {
     setInstancesBySeries({});
     setNextCursor(null);
     setError(null);
+    setErrorStatus(null);
     seriesByStudyRef.current = {};
     instancesBySeriesRef.current = {};
     loadedSeriesRef.current.clear();
@@ -277,6 +284,7 @@ export function useOcularImaging(patientId?: string): ImagingWorkspaceSource {
       .catch((err) => {
         if (isAbortError(err) || controller.signal.aborted) return;
         setError(ocularApiErrorMessage(err, "Não foi possível carregar a timeline."));
+        setErrorStatus(isOcularApiError(err) ? err.status : null);
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -291,7 +299,10 @@ export function useOcularImaging(patientId?: string): ImagingWorkspaceSource {
     getPatientTimeline(patientId, { cursor: nextCursor })
       .then((res) => applyPage(res, "append"))
       .catch((err) => {
-        if (!isAbortError(err)) setError(ocularApiErrorMessage(err));
+        if (!isAbortError(err)) {
+          setError(ocularApiErrorMessage(err));
+          setErrorStatus(isOcularApiError(err) ? err.status : null);
+        }
       })
       .finally(() => setLoadingMore(false));
   }, [configured, patientId, nextCursor, loadingMore, applyPage]);
@@ -354,6 +365,7 @@ export function useOcularImaging(patientId?: string): ImagingWorkspaceSource {
     timeline,
     loading,
     error,
+    errorStatus,
     reload,
     source: "python",
     configured,
