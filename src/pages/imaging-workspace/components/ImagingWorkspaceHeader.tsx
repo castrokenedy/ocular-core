@@ -12,7 +12,8 @@ type HeaderPatient = Pick<Patient, "id"> & Partial<Omit<Patient, "id">>;
 interface ImagingWorkspaceHeaderProps {
   patient: HeaderPatient;
   organizationLabel?: string | null;
-  examCount: number;
+  /** Contagem de Exam (cadastro legado). null = sem fonte canônica → contador omitido. */
+  examCount: number | null;
   studyCount: number;
   imageCount: number;
   refreshing?: boolean;
@@ -107,7 +108,7 @@ export default function ImagingWorkspaceHeader({
       <div className="flex flex-wrap items-center gap-2 lg:justify-end">
         <div className="flex items-center gap-3 rounded-md border border-background-200 bg-background-50 px-3 py-1.5">
           {[
-            { label: "Exames", value: examCount },
+            ...(examCount === null ? [] : [{ label: "Exames", value: examCount }]),
             { label: "Estudos", value: studyCount },
             { label: "Imagens", value: imageCount },
           ].map((s) => (

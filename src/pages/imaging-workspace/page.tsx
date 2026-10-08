@@ -161,7 +161,9 @@ export default function ImagingWorkspace() {
   const gatewayMode = ocularGatewayConfigured();
   const patientState = usePatient(gatewayMode ? undefined : patientId);
   const patientSummary = useImagingPatientSummary(patientId);
-  const examsState = usePatientExams(patientId);
+  // Exames (entidade clínica Exam) só existem no cadastro legado (Supabase): no modo
+  // Gateway o contador é omitido — nunca derivado de estudos, nunca consultado no Supabase.
+  const examsState = usePatientExams(gatewayMode ? undefined : patientId);
   const source = useImagingSource(patientId);
   const devicesState = useDevices();
 
@@ -411,7 +413,7 @@ export default function ImagingWorkspace() {
   function refreshAll() {
     if (gatewayMode) patientSummary.reload();
     else patientState.reload();
-    examsState.reload();
+    if (!gatewayMode) examsState.reload();
     source.reload();
   }
 
@@ -468,7 +470,7 @@ export default function ImagingWorkspace() {
     <div className="-mx-4 -my-6 flex min-h-[calc(100vh-4rem)] flex-col bg-background-100 md:-mx-6 lg:-mx-8 xl:h-[calc(100vh-4rem)] xl:overflow-hidden">
       <ImagingWorkspaceHeader
         patient={patient}
-        examCount={examsState.data?.length ?? 0}
+        examCount={gatewayMode ? null : (examsState.data?.length ?? 0)}
         studyCount={studyCount}
         imageCount={imageCount}
         refreshing={refreshing}
