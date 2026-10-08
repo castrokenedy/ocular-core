@@ -92,45 +92,25 @@ export function ocularApiErrorMessage(
 }
 
 // ─────────────────────────────────────────────────────────────
-// Tenant context (§1) — a organização autoritativa vem do backend
-// (`org_members`), nunca do payload do cliente. Só enviamos X-Organization-ID
-// quando o usuário realmente pertence a mais de uma organização.
+// Tenant context (§1) — a autoridade de organização e papel é o OCULAR: o
+// Gateway resolve `org_members` no PostgreSQL OCULAR a partir do `sub` do token.
+// O frontend NÃO consulta o Supabase para decidir a organização.
+//
+// Single-org (cenário atual): nenhum X-Organization-ID é enviado; o Gateway usa a
+// única membership local. Um usuário com várias organizações recebe 400 explícito
+// do Gateway (nunca acesso à organização errada).
+//
+// TODO(multi-org): Organization Context/Switcher obtido do OCULAR (Gateway), nunca
+// do Supabase. Até lá, nenhum cabeçalho de organização é enviado.
 // ─────────────────────────────────────────────────────────────
 
-let orgContextResolved: string | null | undefined;
-
-async function resolveOrganizationHeader(): Promise<string | null> {
-  if (orgContextResolved !== undefined) return orgContextResolved;
-  try {
-    const { data, error } = await supabase
-      .from("org_members")
-      .select("organization_id")
-      .order("created_at", { ascending: true });
-    if (error || !data || data.length <= 1) {
-      // 0 ou 1 membership: o backend resolve a organização sozinho.
-      orgContextResolved = null;
-      return null;
-    }
-    // Múltiplas memberships: envia a organização ativa (mecanismo existente).
-    try {
-      const { data: current } = await supabase.rpc("current_org_id");
-      if (current) {
-        orgContextResolved = current as string;
-        return orgContextResolved;
-      }
-    } catch {
-      // segue para o fallback
-    }
-    orgContextResolved = data[0].organization_id as string;
-    return orgContextResolved;
-  } catch {
-    orgContextResolved = null;
-    return null;
-  }
+function resolveOrganizationHeader(): Promise<string | null> {
+  return Promise.resolve(null);
 }
 
+/** Mantido por compatibilidade: não há mais cache de organização no frontend. */
 export function resetOrganizationContextCache(): void {
-  orgContextResolved = undefined;
+  // no-op até existir o Organization Context do OCULAR
 }
 
 // ─────────────────────────────────────────────────────────────

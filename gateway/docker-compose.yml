@@ -103,6 +103,13 @@ services:
       ADMIN_JWT_JWKS_URL: ${ADMIN_JWT_JWKS_URL:-}
       ADMIN_JWT_HS256_SECRET: ${ADMIN_JWT_HS256_SECRET-ocular_local_lab_only_hs256_secret_not_for_prod}
       ADMIN_JWT_ALGORITHMS: ${ADMIN_JWT_ALGORITHMS:-HS256}
+      # Identity mode (docs/IDENTITY_ARCHITECTURE.md). remote = provider confirms the token;
+      # values come from the shell or an ignored gateway/.env, never from this file.
+      ADMIN_AUTH_MODE: ${ADMIN_AUTH_MODE:-jwks}
+      ADMIN_REMOTE_AUTH_URL: ${ADMIN_REMOTE_AUTH_URL:-}
+      ADMIN_REMOTE_AUTH_APIKEY: ${ADMIN_REMOTE_AUTH_APIKEY:-}
+      ADMIN_REMOTE_AUTH_TIMEOUT_SECONDS: ${ADMIN_REMOTE_AUTH_TIMEOUT_SECONDS:-3}
+      ADMIN_REMOTE_AUTH_CACHE_TTL_SECONDS: ${ADMIN_REMOTE_AUTH_CACHE_TTL_SECONDS:-60}
     depends_on:
       postgres:
         condition: service_healthy

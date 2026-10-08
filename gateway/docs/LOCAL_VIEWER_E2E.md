@@ -18,7 +18,7 @@ Referências: [LOCAL_LAB.md](LOCAL_LAB.md), [VIEWER_API_CONTRACT.md](VIEWER_API_
 | C-STORE → Connector → Gateway → Worker → derivatives → Viewer API → URL assinada | **Pronto** (`scripts/local_lab_smoke.py`, §3) |
 | Associação manual do estudo ao paciente técnico → timeline | **Pronto** (§5.2); dois estudos no mesmo paciente para Compare verificados pela API |
 | Gateway acessível pelo browser (URL, CORS) | **Pronto** para `http://localhost:3000` e `http://127.0.0.1:3000` (§2.2) |
-| Login real do frontend (Supabase/Readdy) aceito pelo Gateway | **BLOQUEADO — identity bridge** (§2.3) |
+| Login real do frontend (Supabase/Readdy) aceito pelo Gateway | **Pronto** com `ADMIN_AUTH_MODE=remote` (§2.3, [IDENTITY_ARCHITECTURE.md](IDENTITY_ARCHITECTURE.md)) |
 | Frontend com a integração do Viewer | export do Readdy com `VITE_PUBLIC_GATEWAY_URL` (o `src/` deste repositório, de 29/09, ainda não o usa) |
 
 Sem associação ao Patient, o estudo existe (Study/Series/Instance/derivatives acessíveis por
@@ -70,83 +70,74 @@ CORS_ALLOW_ORIGINS=http://localhost:4000 docker compose up -d gateway
 - As imagens vêm de URLs assinadas do MinIO (`http://127.0.0.1:59000/...`): carregue-as com
   `<img src>`; não é preciso CORS para isso.
 
-### 2.3 Autenticação — o que o Gateway exige (auditado no código)
+### 2.3 Autenticação do login real (`ADMIN_AUTH_MODE=remote`)
 
-`app/core/admin_auth.py` (`JwtAdminTokenVerifier`) só **verifica** o JWT; organização e role vêm
-de `org_members`.
+O token do provider atual é **HS256, sem `kid` e sem `iss`**: o Gateway não o valida
+localmente (isso exigiria copiar o segredo JWT do projeto). No modo `remote`, o próprio
+provider confirma o token (`GET <SUPABASE_URL>/auth/v1/user`); o Gateway extrai só o `sub`, e
+organização e role vêm de `org_members` local. Detalhes, garantias e falhas em
+[IDENTITY_ARCHITECTURE.md](IDENTITY_ARCHITECTURE.md).
 
-| Item | Exigência | Configuração |
-| --- | --- | --- |
-| Assinatura | chave pública do JWKS (por `kid`) **ou** segredo HS256 | `ADMIN_JWT_JWKS_URL` / `ADMIN_JWT_HS256_SECRET` |
-| Algoritmo | o `alg` do header precisa estar na lista; `none` é recusado | `ADMIN_JWT_ALGORITHMS` (padrão `RS256,ES256`; Local Lab `HS256`) |
-| `iss` | igualdade exata | `ADMIN_JWT_ISSUER` (Local Lab: `http://local-lab.ocular/auth`) |
-| `aud` | igualdade | `ADMIN_JWT_AUDIENCE` (padrão `authenticated`, o valor do Supabase) |
-| `exp` | obrigatório; tolerância de 30 s | — |
-| `sub` | obrigatório e **UUID**; é o `org_members.user_id` | — |
-| JWKS | buscado por `PyJWKClient`: GET simples, **sem cabeçalhos extras**, cache de 300 s, timeout 3 s | — |
-
-Sem token → 401. Assinatura, `iss`, `aud` ou `exp` inválidos → 401. Sem membership ou role fora
-de `VIEWER_ALLOWED_ROLES` → 403.
-
-**Identity bridge — bloqueio atual.** O Local Lab só aceita o JWT de desenvolvimento
-(`create-dev-viewer-token`). Para aceitar o login real do frontend, faltam:
-
-1. **JWKS acessível sem segredo.** O host do projeto Readdy (`*.helloreaddy.com`) responde
-   **401 "No API key found in request"** em `/auth/v1/.well-known/jwks.json` e em
-   `/auth/v1/.well-known/openid-configuration` sem o cabeçalho `apikey` (verificado sem
-   credencial alguma). O Gateway não envia `apikey`, e esta sprint não contorna isso.
-2. **`iss` e `alg` reais.** Estão no access token do usuário. Para lê-los, decodifique só o
-   header e o payload (base64, sem verificar) **localmente**, no DevTools do navegador. Não
-   cole o token em sites nem em documentos.
-3. **Tipo de chave.** Com `alg` ES256/RS256 (chaves assimétricas), basta o JWKS público. Com
-   `alg` HS256 (segredo legado), seria preciso o segredo JWT do projeto, que **não** deve ir
-   para máquina de desenvolvimento.
-
-Configuração runtime necessária quando os itens acima estiverem resolvidos (sem chaves no
-repositório):
+Configuração **local**, num arquivo ignorado pelo Git (`gateway/.env`, lido pelo
+`docker compose`). Nunca no repositório, nunca em documentação:
 
 ```bash
-ADMIN_JWT_ISSUER=<iss exato do token> \
-ADMIN_JWT_JWKS_URL=<URL do JWKS que responda sem apikey> \
-ADMIN_JWT_ALGORITHMS=<alg do header, ex.: ES256> \
-ADMIN_JWT_HS256_SECRET= \
-docker compose up -d gateway       # recria só o gateway; o segredo de dev fica desligado
+# gateway/.env  (git-ignored)
+ADMIN_AUTH_MODE=remote
+ADMIN_REMOTE_AUTH_URL=<VITE_PUBLIC_SUPABASE_URL sem barra final>/auth/v1/user
+ADMIN_REMOTE_AUTH_APIKEY=<o mesmo valor de VITE_PUBLIC_SUPABASE_ANON_KEY do frontend>
 ```
 
-- **Menor solução segura para o Local Lab:** obter do projeto Supabase/Readdy uma URL de JWKS
-  pública (o endpoint padrão do Supabase, `https://<ref>.supabase.co/auth/v1/.well-known/jwks.json`,
-  é público) e confirmar que os tokens são assimétricos. Nenhuma mudança de código é
-  necessária. Se só houver o proxy com `apikey`, a alternativa é um ajuste pequeno no Gateway:
-  aceitar cabeçalhos para buscar o JWKS (`apikey` vindo do ambiente, nunca do repositório).
-  Isso **não foi implementado** e depende de decisão.
-- **Solução futura:** identidade sob controle do OCULAR (IdP próprio ou gerenciado na AWS, com
-  OIDC/JWKS público). O Supabase deixa de estar no caminho de autenticação da API.
+```bash
+docker compose up -d --build gateway     # recria o gateway com o código e o modo novos
+docker compose logs gateway | grep -c remote_auth.success   # após o primeiro acesso do browser
+```
+
+- `APIKEY` é a chave **pública** (anon) que o frontend já publica. **Nunca** use a
+  service-role key, o segredo JWT ou senha de banco.
+- `ADMIN_JWT_AUDIENCE` fica no padrão `authenticated` (o `aud` do token real).
+- O modo é explícito: com `remote`, o JWT de desenvolvimento (`create-dev-viewer-token`) **não**
+  é aceito. Para voltar ao token de desenvolvimento, remova `ADMIN_AUTH_MODE=remote` (o padrão é
+  `jwks`).
+- Sem token → 401. Provider fora do ar, token recusado ou expirado → 401 (falha fechada). Sem
+  membership local → 403.
 
 ### 2.4 Organização e role (banco do Local Lab)
 
-O Gateway local tem o próprio PostgreSQL. O usuário real precisa de uma linha em `org_members`
-**local**, na organização dona dos exames ingeridos pelo connector do lab
-(`0c0de000-0000-4000-8000-00000000001a`, *OCULAR Local Lab*). Não há comando CLI para um `sub`
-específico (o `create-dev-viewer-token` gera um usuário novo), então a linha é criada por SQL
-explícito, **só no lab**:
+A autoridade de organização e role é o `org_members` do **PostgreSQL OCULAR**. O usuário
+autenticado precisa de uma membership local, na organização dona dos exames ingeridos pelo
+connector do lab (`0c0de000-0000-4000-8000-00000000001a`, *OCULAR Local Lab*):
 
 ```bash
-docker compose exec -T postgres psql -U ocular -d ocular -v ON_ERROR_STOP=1 \
-  -v sub=<sub do access token> <<'SQL'
-INSERT INTO org_members (organization_id, user_id, role)
-VALUES ('0c0de000-0000-4000-8000-00000000001a', :'sub', 'physician')
-ON CONFLICT (organization_id, user_id) DO NOTHING;
-SQL
+docker compose exec gateway python -m app.cli create-dev-membership \
+  --user-id <sub do token> --org-id 0c0de000-0000-4000-8000-00000000001a --role physician
+# → {"status": "created", ...}   (de novo: "exists"; role diferente: "conflict_other_role", exit 4)
 ```
 
-- `sub` = claim `sub` do token (UUID do usuário). `role = physician`.
-- Com uma única membership, `X-Organization-ID` é opcional. Se o frontend enviar
-  `X-Organization-ID`, ele precisa ser `0c0de000-0000-4000-8000-00000000001a`: outra
-  organização → 403.
-- As requisições normais rodam com o role `ocular_gateway` (RLS ativo). O SQL acima é uma
-  operação administrativa do lab, não um caminho da API.
+- `sub`: obtido no DevTools do navegador com o procedimento do §2.5, sem imprimir o token.
+- Com uma única membership, **nenhum** `X-Organization-ID` é necessário. O frontend não o
+  envia mais, e o Gateway usa a membership local.
+- `create-dev-membership` é recusado em staging/produção.
 - `VIEWER_ALLOWED_ROLES` (padrão): `owner, admin, member, physician, clinician, doctor,
   technician`.
+
+### 2.5 Ler `sub`/`alg`/`aud` do token sem expô-lo
+
+Com o frontend logado em `http://localhost:3000`, no Console do DevTools (se o Chrome pedir,
+digite `allow pasting` antes):
+
+```js
+(() => {
+  const s = JSON.parse(localStorage.getItem("ocular-auth") || "null");
+  const t = s && s.access_token;
+  if (!t) return "sem sessão";
+  const dec = (p) => JSON.parse(atob(p.replace(/-/g, "+").replace(/_/g, "/") + "=".repeat((4 - (p.length % 4)) % 4)));
+  const [h, c] = t.split(".").slice(0, 2).map(dec);
+  return { alg: h.alg, kid: h.kid ?? null, iss: c.iss, aud: c.aud, sub: c.sub, exp: new Date(c.exp * 1000).toISOString() };
+})()
+```
+
+Mostra só esses campos; não grava nem envia nada. Não copie o token para arquivos ou relatórios.
 
 ## 3. Smoke test do backend (sem frontend)
 
@@ -169,6 +160,8 @@ por C-ECHO + C-STORE (`send-dicom`), espera o processamento, emite um JWT de des
   nenhum derivative nem processing job novo.
 
 Saída: JSON sem PHI, sem token e sem URL assinada (só host e `expires_at`). Exit code 0/1.
+O smoke usa o JWT de desenvolvimento: rode-o com o Gateway no modo padrão (`jwks`). No modo
+`remote` (§2.3), o token de desenvolvimento é recusado por desenho.
 Cada execução acrescenta ao banco do lab um usuário de desenvolvimento (`org_members`) e um
 paciente técnico fictício (`patients`).
 
@@ -194,10 +187,10 @@ do banco de 2 s). Repita antes de concluir que há falha.
 **C. `VITE_PUBLIC_GATEWAY_URL`:** no `.env` do frontend,
 `VITE_PUBLIC_GATEWAY_URL=http://127.0.0.1:8000`; reinicie o `npm run dev`.
 
-**D. Autenticar:** login normal no frontend, com o Gateway configurado conforme §2.3
-(**bloqueado** até o identity bridge ser resolvido).
+**D. Autenticar:** configure o Gateway no modo `remote` (§2.3) e faça o login normal no
+frontend.
 
-**E. Membership local:** §2.4, com o `sub` do usuário logado.
+**E. Membership local:** `sub` pelo §2.5 e `create-dev-membership` (§2.4).
 
 **F. Paciente técnico:** crie no frontend um paciente **fictício** (nome, por exemplo,
 "PACIENTE TÉCNICO E2E"; nunca um paciente real) e copie o `id` da URL dele. Depois espelhe-o

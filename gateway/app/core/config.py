@@ -26,6 +26,14 @@ class Environment(StrEnum):
     PRODUCTION = "production"
 
 
+class AdminAuthMode(StrEnum):
+    """How the Admin/Viewer API authenticates the user's bearer token. Chosen explicitly
+    per environment: there is no auto-detection and no fallback between modes."""
+
+    JWKS = "jwks"  # local JWT verification: JWKS (RS256/ES256) or a dev HS256 secret
+    REMOTE = "remote"  # transitional: the identity provider confirms the token (userinfo)
+
+
 class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=None, extra="ignore", case_sensitive=False)
 
@@ -74,6 +82,9 @@ class Settings(BaseSettings):
     connector_reconnect_event_after_seconds: int = 900
 
     # --- admin API (user JWT issued by the existing identity provider) ----
+    # Authentication only answers "who is this user?" (a UUID subject). Organization and
+    # role always come from org_members in the OCULAR PostgreSQL (docs/IDENTITY_ARCHITECTURE.md).
+    admin_auth_mode: AdminAuthMode = AdminAuthMode.JWKS
     # Supabase Auth: JWKS at <SUPABASE_URL>/auth/v1/.well-known/jwks.json,
     # issuer <SUPABASE_URL>/auth/v1, audience "authenticated".
     admin_jwt_jwks_url: str | None = None
@@ -85,6 +96,14 @@ class Settings(BaseSettings):
     # Legacy Supabase projects sign with a shared HS256 secret.
     admin_jwt_hs256_secret: SecretStr | None = None
     admin_jwks_timeout_seconds: float = 3.0
+    # REMOTE mode: GET <url> with the bearer token (+ the provider's PUBLIC apikey header,
+    # e.g. Supabase's anon key) must answer 200 with {"id": "<uuid>"} == token sub.
+    # Never a service-role key or JWT secret: nothing here can mint tokens.
+    admin_remote_auth_url: str | None = None
+    admin_remote_auth_apikey: SecretStr | None = None
+    admin_remote_auth_timeout_seconds: float = 3.0
+    admin_remote_auth_cache_ttl_seconds: int = 60
+    admin_remote_auth_cache_max_entries: int = 10_000
     # org_members.role values allowed to administer connectors.
     admin_allowed_roles: Annotated[list[str], NoDecode] = Field(
         default_factory=lambda: ["owner", "admin"]
@@ -173,6 +192,8 @@ class Settings(BaseSettings):
         "admin_jwt_jwks_url",
         "admin_jwt_issuer",
         "admin_jwt_hs256_secret",
+        "admin_remote_auth_url",
+        "admin_remote_auth_apikey",
         "s3_endpoint_url",
         "s3_presign_endpoint_url",
         "s3_bucket",
@@ -217,10 +238,21 @@ class Settings(BaseSettings):
             raise ValueError("ADMIN_JWT_ALGORITHMS must not contain 'none'.")
         if self.connector_offline_after_seconds <= self.connector_online_window_seconds:
             raise ValueError("CONNECTOR_OFFLINE_AFTER_SECONDS must exceed the online window.")
+        if self.admin_auth_mode is AdminAuthMode.REMOTE:
+            if not self.admin_remote_auth_url:
+                raise ValueError("ADMIN_REMOTE_AUTH_URL is required when ADMIN_AUTH_MODE=remote.")
+            if self.is_production and not self.admin_remote_auth_url.startswith("https://"):
+                raise ValueError("ADMIN_REMOTE_AUTH_URL must use https outside development.")
+        if self.admin_remote_auth_timeout_seconds <= 0:
+            raise ValueError("ADMIN_REMOTE_AUTH_TIMEOUT_SECONDS must be positive.")
+        if self.admin_remote_auth_cache_ttl_seconds < 0:
+            raise ValueError("ADMIN_REMOTE_AUTH_CACHE_TTL_SECONDS must not be negative.")
         return self
 
     @property
     def admin_auth_configured(self) -> bool:
+        if self.admin_auth_mode is AdminAuthMode.REMOTE:
+            return bool(self.admin_remote_auth_url)
         return bool(self.admin_jwt_issuer) and bool(
             self.admin_jwt_jwks_url or self.admin_jwt_hs256_secret
         )

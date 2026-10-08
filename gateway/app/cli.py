@@ -48,6 +48,11 @@ python -m app.cli create-dev-viewer-token [--org-id UUID] [--role clinician] [--
     DEVELOPMENT ONLY: adds a user to org_members and prints a user JWT signed with
     ADMIN_JWT_HS256_SECRET (Local Lab) to call the Viewer/Admin API. Refused in
     staging/production and when no HS256 secret is configured.
+python -m app.cli create-dev-membership --user-id UUID [--org-id UUID] [--role physician]
+    DEVELOPMENT ONLY: links an identity-provider subject (the token `sub`) to an
+    EXISTING organization in org_members — the OCULAR authority for organization and
+    role. Idempotent; never changes an existing role. Refused in staging/production.
+    Exit code: 0 created/exists, 2 invalid role, 3 organization not found, 4 other role.
 python -m app.cli create-dev-patient [--org-id UUID] [--patient-id UUID] [--mrn MRN]
     DEVELOPMENT ONLY: inserts a fictitious technical patient into the Local Lab's
     patients table (on Supabase the platform owns it). Refused in staging/production.
@@ -91,7 +96,7 @@ from app.domain.errors import (
     StorageIntegrityError,
     StorageUnavailableError,
 )
-from app.models import Connector, ConnectorCredential, Organization, Patient
+from app.models import Connector, ConnectorCredential, Organization, OrgMember, Patient
 from app.services.dicom_ingestion import DicomIngestionService
 from app.services.imaging_query import get_study_tree
 from app.services.patient_association import (
@@ -209,6 +214,10 @@ def main(argv: list[str] | None = None) -> int:
     viewer_token.add_argument("--org-id", type=uuid.UUID, default=None)
     viewer_token.add_argument("--role", default="clinician")
     viewer_token.add_argument("--hours", type=float, default=8.0)
+    membership = sub.add_parser("create-dev-membership", help="Dev org membership for a sub.")
+    membership.add_argument("--user-id", type=uuid.UUID, required=True, help="token sub")
+    membership.add_argument("--org-id", type=uuid.UUID, default=LOCAL_LAB_ORG_ID)
+    membership.add_argument("--role", default="physician")
     dev_patient = sub.add_parser("create-dev-patient", help="Technical test patient (dev).")
     dev_patient.add_argument("--org-id", type=uuid.UUID, default=None)
     dev_patient.add_argument("--patient-id", type=uuid.UUID, default=None)
@@ -229,6 +238,7 @@ def main(argv: list[str] | None = None) -> int:
         "show-derivatives",
         "worker-status",
         "create-dev-patient",
+        "create-dev-membership",
         "link-study-patient",
     }:
         _configure_cli_logging()
@@ -267,6 +277,10 @@ def main(argv: list[str] | None = None) -> int:
         code, report = asyncio.run(
             create_dev_viewer_token(args.org_id or LOCAL_LAB_ORG_ID, args.role, args.hours)
         )
+        _write_json(report)
+        return code
+    if args.command == "create-dev-membership":
+        code, report = asyncio.run(create_dev_membership(args.user_id, args.org_id, args.role))
         _write_json(report)
         return code
     if args.command == "create-dev-patient":
@@ -752,6 +766,55 @@ async def create_dev_viewer_token(
         "expires_in_hours": hours,
         "token": token,
     }
+
+
+# ------------------------------------------------------------ identity (dev)
+
+
+async def create_dev_membership(
+    user_id: uuid.UUID,
+    organization_id: uuid.UUID,
+    role: str,
+    *,
+    settings: Settings | None = None,
+) -> tuple[int, dict[str, Any]]:
+    """Local Lab only. The identity provider says WHO (sub); OCULAR says WHERE and WHAT."""
+    from sqlalchemy import select
+
+    settings = settings or get_settings()
+    _refuse_production(settings, "create-dev-membership")
+    role = role.strip().lower()
+    known_roles = {*settings.viewer_allowed_roles, *settings.admin_allowed_roles}
+    report: dict[str, Any] = {
+        "organization_id": str(organization_id),
+        "user_id": str(user_id),
+        "role": role,
+    }
+    if role not in known_roles:
+        return EXIT_INVALID, {**report, "status": "invalid_role", "allowed": sorted(known_roles)}
+    engine = create_engine(settings)
+    try:
+        async with create_sessionmaker(engine)() as session:
+            if await session.get(Organization, organization_id) is None:
+                return EXIT_NOT_FOUND, {**report, "status": "organization_not_found"}
+            existing = await session.scalar(
+                select(OrgMember).where(
+                    OrgMember.organization_id == organization_id, OrgMember.user_id == user_id
+                )
+            )
+            if existing is not None:
+                if existing.role != role:  # never change a role silently
+                    return EXIT_CONFLICT, {
+                        **report,
+                        "status": "conflict_other_role",
+                        "existing_role": existing.role,
+                    }
+                return EXIT_OK, {**report, "status": "exists"}
+            session.add(OrgMember(organization_id=organization_id, user_id=user_id, role=role))
+            await session.commit()
+    finally:
+        await engine.dispose()
+    return EXIT_OK, {**report, "status": "created"}
 
 
 # ------------------------------------------------------------ patient association
